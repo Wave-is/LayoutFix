@@ -9,6 +9,22 @@ namespace LayoutFix.IntegrationTests;
 public class AutoConversionServiceTests
 {
     [Fact]
+    public async Task OverflowDoesNotConvertSuffixAndNextWholeWordStillWorks()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector();
+        using var service = CreateService(hook, input, new FakeActiveWindowProvider { LayoutCode = "ru-RU" }, new FakeDictionaryAnalyzer(true));
+        hook.Type(("x", new string('а', 129)));
+        hook.Type(("x", "руддщ"));
+        hook.Press("space", " ");
+        await Task.Delay(500);
+        Assert.Empty(input.SentText);
+        hook.Type(("x", "руддщ"));
+        hook.Press("space", " ");
+        await input.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(["hello", " "], input.SentText);
+    }
+    [Fact]
     public async Task UsesActualUnicodeTextAndCorrectsSequentially()
     {
         var hook = new FakeKeyboardHook();

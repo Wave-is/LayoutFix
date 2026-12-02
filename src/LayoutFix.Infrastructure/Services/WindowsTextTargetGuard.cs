@@ -878,16 +878,27 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
             return TextSelectionReadResult.Unsupported;
 
         result = result with { IsConfirmedCaret = true };
-        var word = range.Clone();
-        word.ExpandToEnclosingUnit(TextUnit.Word);
-        if (range.CompareEndpoints(TextPatternRangeEndpoint.Start, word, TextPatternRangeEndpoint.Start) <= 0)
-            return result;
-        var suffix = word.Clone();
-        suffix.MoveEndpointByRange(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.Start);
-        var next = suffix.GetText(1);
-        var token = word.GetText(257).TrimEnd();
-        return next.Length > 0 && char.IsLetter(next[0]) && token.Length is > 0 and <= 256 && token.All(char.IsLetter)
-            ? result with { WordAroundCaret = token }
+        // Windows word navigation can split a mistyped Russian word at an
+        // English OEM key (e.g. the apostrophe in "gjl'..."). Inspect bounded
+        // neighbours independently of the provider's definition of TextUnit.Word.
+        var left = range.Clone();
+        var right = range.Clone();
+        left.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -257);
+        right.MoveEndpointByUnit(TextPatternRangeEndpoint.End, TextUnit.Character, 257);
+        return WithCaretWord(result, left.GetText(-1), right.GetText(-1));
+    }
+
+    internal static TextSelectionReadResult WithCaretWord(TextSelectionReadResult result, string left, string right)
+    {
+        static bool Part(char c) => char.IsLetterOrDigit(c) || c is '\'' or '’' or '-' or '_';
+        int start = left.Length, end = 0;
+        while (start > 0 && Part(left[start - 1])) start--;
+        while (end < right.Length && Part(right[end])) end++;
+        var length = left.Length - start + end;
+        if (length is 0 or > 256 || (start == left.Length && end == 0)) return result;
+        var token = left[start..] + right[..end];
+        return char.IsLetterOrDigit(token[0]) && char.IsLetterOrDigit(token[^1])
+            ? result with { WordAroundCaret = token, CaretAtWordEnd = end == 0 }
             : result;
     }
 

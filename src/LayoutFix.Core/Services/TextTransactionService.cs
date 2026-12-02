@@ -285,7 +285,7 @@ public sealed class TextTransactionService : ITextTransactionService
                         return null;
                     }
 
-                    if (wordAroundCaret != null)
+                    if (wordAroundCaret != null && !selectionRead.CaretAtWordEnd)
                     {
                         await _input.SendKeyCombinationAsync(true, false, false, "right");
                         if (InputChanged(captureInputGeneration) || !_activeWindow.IsSameActiveWindow(window))
@@ -297,6 +297,21 @@ public sealed class TextTransactionService : ITextTransactionService
                         ? await _targetGuard.TryReadSelectedTextAsync(window, cancellationToken)
                         : TextSelectionReadResult.Unsupported;
                     selectedText = selectionRead.Text;
+                    // Some editors stop at an internal apostrophe or hyphen.
+                    // Extend only a proven suffix; never accept a partial match.
+                    for (int step = 0; step < 8 && wordAroundCaret != null &&
+                        selectedText?.TrimEnd() is { Length: > 0 } suffix &&
+                        suffix.Length < wordAroundCaret.Length &&
+                        wordAroundCaret.EndsWith(suffix, StringComparison.Ordinal) &&
+                        !InputChanged(captureInputGeneration) && _activeWindow.IsSameActiveWindow(window); step++)
+                    {
+                        LogSupportDiagnostic(captureId, "capture", "observed", "partial-word-selection",
+                            $"Attempt={step + 1}; ExpectedLength={wordAroundCaret.Length}; SelectedLength={suffix.Length}");
+                        await _input.SelectWordLeftAsync();
+                        selectionRead = await _targetGuard!.TryReadSelectedTextAsync(window, cancellationToken);
+                        selectedText = selectionRead.Text;
+                        if (selectedText?.TrimEnd().Length <= suffix.Length) break;
+                    }
 
                     // Some Chromium web components advertise a working TextPattern
                     // but keep returning an empty selection after Ctrl+Shift+Left.
@@ -363,7 +378,9 @@ public sealed class TextTransactionService : ITextTransactionService
                         captureInputGeneration,
                         cancellationToken);
                 }
-                LogSupportDiagnostic(captureId, "capture", "rejected", "selection-read-returned-no-text");
+                LogSupportDiagnostic(captureId, "capture", "rejected",
+                    string.IsNullOrEmpty(selectedText) ? "selection-read-returned-no-text" : "whole-word-not-verified",
+                    $"ExpectedLength={wordAroundCaret?.Length ?? 0}; SelectedLength={selectedText?.Length ?? 0}");
                 return null;
             }
 

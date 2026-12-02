@@ -10,6 +10,14 @@ namespace LayoutFix.Infrastructure.Services;
 public sealed class AutoConversionService : IDisposable
 {
     private const int MaximumWordLength = 128;
+    private bool _skipUntilDelimiter;
+
+    private void InvalidateWord(string reason)
+    {
+        _logger.LogInfo($"AutoDiagnostic: Phase=word-boundary; Reason={reason}; BufferedElements={_typedUnits.Count}; Action=skip-until-delimiter.");
+        ResetWord();
+        _skipUntilDelimiter = true;
+    }
     private const int MinimumAutomaticLayoutWordLength = 3;
     private const int ModifierReleaseTimeoutMilliseconds = 250;
     private const int LayoutActivationTimeoutMilliseconds = 250;
@@ -114,7 +122,7 @@ public sealed class AutoConversionService : IDisposable
                 try
                 {
                     if (_lastProcessedGeneration != 0 && observation.Generation != _lastProcessedGeneration + 1)
-                        ResetWord();
+                        InvalidateWord("input-generation-gap");
                     _lastProcessedGeneration = observation.Generation;
 
                     if (observation.ShouldReset || !_settingsService.Current.AutoConversionEnabled)
@@ -148,6 +156,16 @@ public sealed class AutoConversionService : IDisposable
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (_skipUntilDelimiter)
+        {
+            // After Select All the next typed character starts a replacement,
+            // not a continuation of the token lost from the queue.
+            if (!observation.Alt && !observation.Win &&
+                (observation.Ctrl ? observation.Key.Equals("a", StringComparison.OrdinalIgnoreCase)
+                                  : TryGetTrigger(observation, out _)))
+                _skipUntilDelimiter = false;
+            return;
+        }
         if (observation.Ctrl || observation.Alt || observation.Win)
         {
             ResetWord();
@@ -175,7 +193,7 @@ public sealed class AutoConversionService : IDisposable
             var currentWindow = _activeWindowProvider.CaptureActiveWindow();
             if (!currentWindow.IsValid)
             {
-                ResetWord();
+                InvalidateWord("invalid-focus");
                 return;
             }
 
@@ -186,7 +204,10 @@ public sealed class AutoConversionService : IDisposable
                     return;
                 if (_targetGuard != null &&
                     !await _targetGuard.CanModifyAsync(currentWindow, cancellationToken))
+                {
+                    InvalidateWord("target-rejected-mid-token");
                     return;
+                }
                 cancellationToken.ThrowIfCancellationRequested();
 
                 _wordWindow = currentWindow;
@@ -195,7 +216,7 @@ public sealed class AutoConversionService : IDisposable
 
             _typedUnits.AddRange(EnumerateTextElements(observation.Text));
             if (_typedUnits.Count > MaximumWordLength)
-                ResetWord();
+                InvalidateWord("word-length-limit");
             return;
         }
 

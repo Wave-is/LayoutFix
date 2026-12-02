@@ -252,7 +252,7 @@ public class InputInjector : IInputInjector
             .Select(modifier => CreateKeyboardInput(modifier, isKeyUp: true)));
         inputs.AddRange(physicalModifiersToRestore
             .Reverse()
-            .Select(modifier => CreateKeyboardInput(modifier, isKeyUp: false)));
+            .Select(CreateModifierRestore));
 
         return new ModifierSafeInputBatch(
             inputs.ToArray(),
@@ -285,6 +285,13 @@ public class InputInjector : IInputInjector
         }
     }
 
+    private Win32.INPUT CreateModifierRestore(ushort modifier)
+    {
+        var input = CreateKeyboardInput(modifier, isKeyUp: false);
+        input.u.ki.dwExtraInfo = KeyboardHook.RestoreModifierExtraInfo;
+        return input;
+    }
+
     private void RestoreStillPressedModifiers(
         IReadOnlyCollection<ushort>? physicalModifiersToRestore)
     {
@@ -293,7 +300,7 @@ public class InputInjector : IInputInjector
 
         var restores = physicalModifiersToRestore
             .Where(modifier => _isKeyPressed(modifier))
-            .Select(modifier => CreateKeyboardInput(modifier, isKeyUp: false))
+            .Select(CreateModifierRestore)
             .ToArray();
         if (restores.Length == 0)
             return;

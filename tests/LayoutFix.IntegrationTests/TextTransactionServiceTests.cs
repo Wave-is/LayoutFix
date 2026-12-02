@@ -7,6 +7,21 @@ namespace LayoutFix.IntegrationTests;
 public class TextTransactionServiceTests
 {
     [Theory]
+    [InlineData("gjl'pl", "gjl'pl")]
+    [InlineData("other gjl'pl", null)]
+    public async Task ManualWordNeverAcceptsOnlySuffix(string extended, string? expected)
+    {
+        var clipboard = new FakeClipboardService("unchanged");
+        var input = new FakeInputInjector(clipboard);
+        // First caret probe and its stability recheck precede keyboard navigation.
+        var guard = new SelectedTextTargetGuard(null, null, "pl", extended)
+        { FirstCaretWord = "gjl'pl", ReturnVerifiedSelection = true };
+        var service = new TextTransactionService(input, clipboard, new FakeActiveWindowProvider(), new NullLogger(), guard);
+        Assert.Equal(expected, (await service.CaptureAsync(true))?.Text);
+        Assert.Equal(2, input.SelectWordCount);
+        Assert.Equal(0, clipboard.CaptureCount);
+    }
+    [Theory]
     [InlineData(true, true, true)]
     [InlineData(true, false, false)]
     [InlineData(false, true, false)]
@@ -867,6 +882,7 @@ public class TextTransactionServiceTests
         private readonly Queue<string?> _selections = new(selections);
         public bool ReturnVerifiedSelection { get; init; }
         public bool ConfirmEmptyCaret { get; init; }
+        public string? FirstCaretWord { get; init; }
         public int CanModifyCount { get; private set; }
         public int SelectionReadCount { get; private set; }
 
@@ -883,6 +899,12 @@ public class TextTransactionServiceTests
             CancellationToken cancellationToken = default)
         {
             SelectionReadCount++;
+            if (SelectionReadCount == 1 && FirstCaretWord != null)
+            {
+                _selections.Dequeue();
+                return Task.FromResult(TextSelectionReadResult.Verified(null) with
+                    { IsConfirmedCaret = true, WordAroundCaret = FirstCaretWord, CaretAtWordEnd = true });
+            }
             var selection = _selections.Count > 1
                 ? _selections.Dequeue()
                 : _selections.Peek();

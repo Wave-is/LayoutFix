@@ -18,6 +18,8 @@ public class KeyboardHook : IKeyboardHook
     private readonly ILoggerService _logger;
     private readonly KeyboardStateTracker _state = new();
     private long _inputGeneration;
+    private readonly ShiftRestoreGuard _shiftRestore = new();
+    public static readonly IntPtr RestoreModifierExtraInfo = new IntPtr(0x1338);
     
     public static readonly IntPtr InjectedExtraInfo = new IntPtr(0x1337);
     public long InputGeneration => Interlocked.Read(ref _inputGeneration);
@@ -34,6 +36,7 @@ public class KeyboardHook : IKeyboardHook
         {
             _state.Reset();
             _state.SeedModifiers(IsKeyPressed);
+            _shiftRestore.Seed(IsKeyPressed(Win32.VK_LSHIFT), IsKeyPressed(Win32.VK_RSHIFT));
             _state.SeedToggleKeys(IsKeyToggled);
             _hookId = SetHook(_proc);
             if (_hookId == IntPtr.Zero)
@@ -68,7 +71,18 @@ public class KeyboardHook : IKeyboardHook
             {
                 var hookStruct = Marshal.PtrToStructure<Win32.KBDLLHOOKSTRUCT>(lParam);
 
-                if (hookStruct.dwExtraInfo == InjectedExtraInfo)
+                var shiftKey = (int)hookStruct.vkCode;
+                var shiftDown = wParam == (IntPtr)Win32.WM_KEYDOWN || wParam == (IntPtr)Win32.WM_SYSKEYDOWN;
+                var restore = hookStruct.dwExtraInfo == RestoreModifierExtraInfo;
+                var own = hookStruct.dwExtraInfo == InjectedExtraInfo || restore;
+                if (shiftKey is Win32.VK_LSHIFT or Win32.VK_RSHIFT)
+                {
+                    if (!own) _shiftRestore.Observe(shiftKey, shiftDown);
+                    var blocked = restore && shiftDown && _shiftRestore.ShouldBlockRestore(shiftKey);
+                    _logger.LogInfo($"ModifierDiagnostic: Side={(shiftKey == Win32.VK_LSHIFT ? "left" : "right")}; Down={shiftDown}; Source={(restore ? "restore" : own ? "layoutfix" : (hookStruct.flags & 0x10) != 0 ? "external-injected" : "hardware")}; BlockedStaleRestore={blocked}; EventTime={hookStruct.time}; LogicalLeft={IsKeyPressed(Win32.VK_LSHIFT)}; LogicalRight={IsKeyPressed(Win32.VK_RSHIFT)}.");
+                    if (blocked) return new IntPtr(1);
+                }
+                if (own)
                 {
                     return Win32.CallNextHookEx(_hookId, nCode, wParam, lParam);
                 }

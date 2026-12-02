@@ -223,6 +223,7 @@ internal static class Program
         var steamCopyFixture = false;
         var middleOfWord = false;
         var holdHotkeyModifiersDuringAction = false;
+        var earlyShiftReleaseMs = -1;
         ushort heldShiftKey = Win32.VK_LSHIFT;
         var browserNoOpSiblingLayoutTest = false;
         var partialReplacementTest = false;
@@ -307,6 +308,11 @@ internal static class Program
                     middleOfWord = browserCaretFallbackTest = true;
                 else if (string.Equals(browserMode, "holdshift", StringComparison.OrdinalIgnoreCase))
                     holdHotkeyModifiersDuringAction = true;
+                else if (browserMode.StartsWith("release", StringComparison.Ordinal) && int.TryParse(browserMode[7..], out var releaseMs) && releaseMs >= 0 && releaseMs <= 500)
+                {
+                    earlyShiftReleaseMs = releaseMs;
+                    holdHotkeyModifiersDuringAction = true;
+                }
                 else if (browserMode == "holdrightshift")
                 {
                     holdHotkeyModifiersDuringAction = true;
@@ -753,6 +759,7 @@ internal static class Program
 
                     var actionStopwatch = Stopwatch.StartNew();
                     var heldHotkeyModifiers = Array.Empty<ushort>();
+                    Task? earlyRelease = null;
                     try
                     {
                         heldHotkeyModifiers = holdHotkeyModifiersDuringAction
@@ -762,6 +769,12 @@ internal static class Program
                             : [];
                         if (!holdHotkeyModifiersDuringAction)
                             SendExternalHotkey(configuredHotkey, configuredHotkeyVirtualKey);
+                        if (earlyShiftReleaseMs >= 0)
+                            earlyRelease = Task.Run(async () =>
+                            {
+                                await Task.Delay(earlyShiftReleaseMs);
+                                SendExternalKeyUp(heldShiftKey);
+                            });
                         if (duplicateBrowserHotkeyDuringAction)
                         {
                             // Reproduce a quick second discrete press while Chromium is
@@ -805,7 +818,7 @@ internal static class Program
                                     $"The browser target did not complete one-press correction within " +
                                     $"{BrowserCorrectionLatencyLimitMilliseconds} ms.");
                             }
-                            if (holdHotkeyModifiersDuringAction)
+                            if (holdHotkeyModifiersDuringAction && earlyShiftReleaseMs < 0)
                             {
                                 // Keep Shift physically down beyond the old two-second
                                 // release timeout. The action must already be complete.
@@ -816,6 +829,18 @@ internal static class Program
                     }
                     finally
                     {
+                        if (earlyRelease != null)
+                        {
+                            await earlyRelease;
+                            await Task.Delay(30);
+                            var stuck = (Win32.GetAsyncKeyState(heldShiftKey) & 0x8000) != 0;
+                            AppendResult($"early-shift-release:delayMs={earlyShiftReleaseMs};side={heldShiftKey};stuckBeforeCleanup={stuck}");
+                            if (stuck)
+                            {
+                                SendExternalKeyUp(heldShiftKey);
+                                throw new InvalidOperationException("Early Shift release was overwritten by correction.");
+                            }
+                        }
                         foreach (var modifier in heldHotkeyModifiers.Reverse())
                         {
                             SendExternalKeyUp(modifier);

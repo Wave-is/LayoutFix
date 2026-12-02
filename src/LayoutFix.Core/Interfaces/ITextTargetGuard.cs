@@ -15,6 +15,7 @@ public readonly record struct TextSelectionReadResult(
     bool IsSafeToModify = false)
 {
     public string? WordAroundCaret { get; init; }
+    public bool CaretAtWordEnd { get; init; }
     public bool IsConfirmedCaret { get; init; }
     public static TextSelectionReadResult Unsupported => new(false, null, false);
 

@@ -236,6 +236,16 @@ for ($iteration = 1; $iteration -le $Runs; $iteration++) {
 }
 
 # Russian and Ukrainian share many physical-key outputs. The old fallback
+foreach ($modes in @('middle','release0','holdrightshift release5','release20','holdrightshift release100')) {
+    $caseArgs = $modes.Split(' ')
+    & $harness '--chrome-test' 'input' @caseArgs
+    if ($LASTEXITCODE -ne 0) { throw "Chrome caret/early-release case failed: $modes" }
+    if ($modes.Contains('release') -and !(Select-String -LiteralPath $resultPath -SimpleMatch 'stuckBeforeCleanup=False' -Quiet)) {
+        throw "Missing pre-cleanup Shift evidence: $modes"
+    }
+    Remove-IsolatedBrowserProfiles
+}
+
 # stopped at the first RU -> UA candidate even when it produced no visible
 # change, so ordinary six-letter words failed with LF-HK-005. Exercise the
 # explicit, caret and held-Shift paths with such a word in real Chromium.
