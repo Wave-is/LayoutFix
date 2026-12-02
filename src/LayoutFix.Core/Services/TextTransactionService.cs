@@ -809,7 +809,7 @@ public sealed class TextTransactionService : ITextTransactionService
         await Task.Delay(50, token);
         if (_targetGuard == null || InputChanged(generation) || !_activeWindow.IsSameActiveWindow(window))
             return null;
-        var result = await _targetGuard.TryReadSelectedTextAsync(window, token);
+        var result = await _targetGuard.RecheckSelectionAsync(window, token);
         if (InputChanged(generation) || !_activeWindow.IsSameActiveWindow(window) || !result.IsSafeToModify)
             return null;
         return result;

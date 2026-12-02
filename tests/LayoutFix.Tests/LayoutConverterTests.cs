@@ -10,6 +10,17 @@ public class LayoutConverterTests
     private readonly Layout _en;
     private readonly Layout _ru;
 
+    [Theory]
+    [InlineData(";]", "en-US", "жъ")]
+    [InlineData(";]", "unknown", null)]
+    [InlineData("12", "en-US", null)]
+    [InlineData(";a", "en-US", null)]
+    public void ExplicitPunctuationRequiresKnownSourceAndRoundTrip(string input, string current, string? expected)
+    {
+        Assert.Equal(expected, LayoutConverter.ConvertExplicitPunctuation(
+            new LayoutConverter(), input, new[] { _en, _ru }, current).Text);
+    }
+
     public LayoutConverterTests()
     {
         _en = new Layout { 

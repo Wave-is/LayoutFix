@@ -725,6 +725,13 @@ public class HotkeyCoordinator : IHotkeyCoordinator
                     text,
                     activeLayouts,
                     currentLayout);
+                var punctuationFallback = false;
+                if (converted == null && action == HotkeyAction.FixLayoutSelected)
+                {
+                    (converted, sourceLayout, targetLayout) = LayoutConverter.ConvertExplicitPunctuation(
+                        _layoutConverter, text, activeLayouts, currentLayout);
+                    punctuationFallback = converted != null;
+                }
                 LogLayoutAnalysis(
                     action,
                     text,
@@ -734,7 +741,8 @@ public class HotkeyCoordinator : IHotkeyCoordinator
                     sourceLayout: sourceLayout?.EffectiveIdentifier,
                     targetLayout: targetLayout?.EffectiveIdentifier,
                     changed: converted != null && !string.Equals(converted, text, StringComparison.Ordinal),
-                    reason: converted == null ? "no-visible-candidate" : "layout-fallback");
+                    reason: converted == null ? "no-visible-candidate" :
+                        punctuationFallback ? "explicit-punctuation" : "layout-fallback");
                 return (converted, targetLayout?.EffectiveIdentifier);
             case HotkeyAction.ChangeCase:
                 return (_textTransformer.ChangeCase(text), null);

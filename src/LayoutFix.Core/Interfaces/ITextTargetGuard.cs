@@ -26,6 +26,8 @@ public readonly record struct TextSelectionReadResult(
 
 public interface ITextTargetGuard
 {
+    Task<TextSelectionReadResult> RecheckSelectionAsync(ActiveWindowContext context, CancellationToken token) =>
+        TryReadSelectedTextAsync(context, token);
     Task<bool> CanCopyExplicitSelectionAsync(ActiveWindowContext context, CancellationToken token) =>
         Task.FromResult(false);
     Task<bool> CanModifyAsync(

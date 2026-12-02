@@ -9,6 +9,27 @@ namespace LayoutFix.Core.Services;
 
 public class LayoutConverter : ILayoutConverter
 {
+    public static (string? Text, Layout? Source, Layout? Target) ConvertExplicitPunctuation(
+        ILayoutConverter converter, string text, IReadOnlyList<Layout> layouts, string? current)
+    {
+        if (text.Length == 0 || !text.All(char.IsPunctuation)) return default;
+        var sources = layouts.Where(l => string.Equals(l.EffectiveIdentifier, current, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (sources.Length == 0)
+            sources = layouts.Where(l => string.Equals(l.Code, current, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (sources.Length != 1) return default;
+        var source = sources[0];
+        (string? Text, Layout? Source, Layout? Target) result = default;
+        foreach (var target in layouts.Where(l => !ReferenceEquals(l, source)))
+        {
+            var mapped = converter.ConvertTo(text, target, source);
+            if (mapped.Length != text.Length || !mapped.All(char.IsLetter) ||
+                converter.ConvertTo(mapped, source, target) != text) continue;
+            if (result.Text != null && result.Text != mapped) return default;
+            if (result.Text == null) result = (mapped, source, target);
+        }
+        return result;
+    }
+
     public string ConvertTo(string text, Layout target, Layout source)
     {
         if (string.IsNullOrEmpty(text)) return text;

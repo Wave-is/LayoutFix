@@ -354,9 +354,15 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
         }
     }
 
-    public async Task<TextSelectionReadResult> TryReadSelectedTextAsync(
+    public Task<TextSelectionReadResult> RecheckSelectionAsync(ActiveWindowContext context, CancellationToken token) =>
+        ReadSelectionAsync(context, false, token);
+
+    public Task<TextSelectionReadResult> TryReadSelectedTextAsync(
         ActiveWindowContext context,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) => ReadSelectionAsync(context, true, cancellationToken);
+
+    private async Task<TextSelectionReadResult> ReadSelectionAsync(
+        ActiveWindowContext context, bool inspectWord, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!context.IsValid || !_activeWindow.IsSameActiveWindow(context) ||
@@ -382,6 +388,7 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
             var probeTask = Task.Run(
                 () => ProbeAutomationSelectedText(
                     context,
+                    inspectWord,
                     _logger,
                     () => _settingsService?.Current.LoggingEnabled == true),
                 CancellationToken.None);
@@ -802,17 +809,32 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
 
     private static TextSelectionReadResult ProbeAutomationSelectedText(
         ActiveWindowContext context,
+        bool inspectWord,
         ILoggerService? logger = null,
         Func<bool>? diagnosticsEnabled = null)
     {
-        var element = AutomationElement.FocusedElement;
+        // Acquire metadata once per probe, not once per property access across
+        // the browser process. Never reuse this snapshot for the next operation.
+        var request = new CacheRequest { TreeScope = TreeScope.Element };
+        request.Add(AutomationElement.ControlTypeProperty);
+        request.Add(AutomationElement.ClassNameProperty);
+        request.Add(AutomationElement.IsEnabledProperty);
+        request.Add(AutomationElement.IsKeyboardFocusableProperty);
+        request.Add(AutomationElement.HasKeyboardFocusProperty);
+        request.Add(AutomationElement.IsPasswordProperty);
+        request.Add(AutomationElement.ProcessIdProperty);
+        request.Add(ValuePattern.Pattern);
+        request.Add(ValuePattern.IsReadOnlyProperty);
+        request.Add(TextPattern.Pattern);
+        AutomationElement? element;
+        using (request.Activate()) element = AutomationElement.FocusedElement;
         if (element == null)
         {
             LogAutomationDiagnostic(logger, diagnosticsEnabled, "FocusedElement=unavailable");
             return TextSelectionReadResult.Unsupported;
         }
 
-        var current = element.Current;
+        var current = element.Cached;
         if (!BelongsToTarget(element, context))
         {
             LogAutomationDiagnostic(logger, diagnosticsEnabled, "ProcessMatch=False");
@@ -820,18 +842,18 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
         }
 
         var hasWritableValuePattern = false;
-        if (element.TryGetCurrentPattern(
+        if (element.TryGetCachedPattern(
                 ValuePattern.Pattern,
                 out var valuePatternObject) &&
             valuePatternObject is ValuePattern valuePattern)
         {
-            hasWritableValuePattern = !valuePattern.Current.IsReadOnly;
+            hasWritableValuePattern = !valuePattern.Cached.IsReadOnly;
         }
 
         var isEditOrDocument = current.ControlType is not null &&
             (current.ControlType == ControlType.Edit ||
              current.ControlType == ControlType.Document);
-        var hasTextPattern = element.TryGetCurrentPattern(
+        var hasTextPattern = element.TryGetCachedPattern(
             TextPattern.Pattern,
             out var patternObject);
         var writableGroup = ProbeWritableChromiumGroup(
@@ -860,15 +882,15 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
         // Read the same range whose attributes were verified, not a second
         // potentially changed selection. This also avoids another UIA round trip.
         if (verifiedGroupSelection != null)
-            return ReadVerifiedRange(verifiedGroupSelection);
+            return ReadVerifiedRange(verifiedGroupSelection, inspectWord);
 
         var selections = textPattern.GetSelection();
         return selections.Length == 1
-            ? ReadVerifiedRange(selections[0])
+            ? ReadVerifiedRange(selections[0], inspectWord)
             : TextSelectionReadResult.Unsupported;
     }
 
-    private static TextSelectionReadResult ReadVerifiedRange(TextPatternRange range)
+    private static TextSelectionReadResult ReadVerifiedRange(TextPatternRange range, bool inspectWord)
     {
         var text = range.GetText(-1);
         var result = TextSelectionReadResult.Verified(text);
@@ -878,6 +900,7 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
             return TextSelectionReadResult.Unsupported;
 
         result = result with { IsConfirmedCaret = true };
+        if (!inspectWord) return result;
         // Windows word navigation can split a mistyped Russian word at an
         // English OEM key (e.g. the apostrophe in "gjl'..."). Inspect bounded
         // neighbours independently of the provider's definition of TextUnit.Word.
