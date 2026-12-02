@@ -450,7 +450,7 @@ internal static class Program
             new NullTranslatorWindowProvider(),
             dictionaryAnalyzer: dictionaryAnalyzer, popupService: fixturePopup);
 
-        using var form = new Form
+        using var form = new TestControllerForm(hasExternalTarget)
         {
             Text = hasExternalTarget ? "LayoutFix E2E Controller" : "LayoutFix Windows E2E",
             Width = 700,
@@ -555,6 +555,12 @@ internal static class Program
                 {
                     if (!TryClaimForeground(existingTextAppWindow))
                     {
+                        var actual = Win32.GetForegroundWindow();
+                        var cls = new System.Text.StringBuilder(128);
+                        Win32.GetClassName(actual, cls, cls.Capacity);
+                        Win32.GetWindowThreadProcessId(actual, out var actualPid);
+                        Win32.GetWindowThreadProcessId(existingTextAppWindow, out var expectedPid);
+                        AppendResult($"foreground-refused:available={actual != IntPtr.Zero};targetAlive={expectedPid != 0};sameProcess={actualPid == expectedPid};controller={actualPid == Environment.ProcessId};class={cls}");
                         throw new InvalidOperationException(
                             "The compatibility target did not retain foreground focus; no text input was sent.");
                     }
@@ -2487,11 +2493,34 @@ internal static class Program
         }
     }
 
+    // The browser is launched before Application.Run. Showing a normal controller
+    // form steals its foreground activation before the first test assertion.
+    private sealed class TestControllerForm(bool externalTarget) : Form
+    {
+        protected override bool ShowWithoutActivation => externalTarget;
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var p = base.CreateParams;
+                if (externalTarget) p.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
+                return p;
+            }
+        }
+    }
+
     private static bool TryClaimForeground(IntPtr targetWindow)
     {
         var foregroundWindow = Win32.GetForegroundWindow();
         if (foregroundWindow == targetWindow)
             return true;
+        if (foregroundWindow != IntPtr.Zero)
+        {
+            var foregroundClass = new System.Text.StringBuilder(128);
+            Win32.GetClassName(foregroundWindow, foregroundClass, foregroundClass.Capacity);
+            if (foregroundClass.ToString() == "Credential Dialog Xaml Host")
+                return false; // Do not attempt to take focus from Windows authentication UI.
+        }
 
         var currentThread = NativeFocus.GetCurrentThreadId();
         var foregroundThread = foregroundWindow == IntPtr.Zero
