@@ -259,7 +259,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Published startup recovery E2E failed with $LASTEXITCODE." }
           & $e2e --session-recovery-test "$publish\LayoutFix.exe"
           if ($LASTEXITCODE -ne 0) { throw "Published session recovery E2E failed with $LASTEXITCODE." }
-          $expectedVersion = "1.0.19.0"
+          $props = [xml](Get-Content -LiteralPath Directory.Build.props -Raw)
+          $expectedVersion = [string]$props.Project.PropertyGroup.FileVersion
+          if ($expectedVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "Missing or invalid project FileVersion." }
           $firstPartyBinaries = @(
             "$publish\LayoutFix.exe",
             "$publish\LayoutFix.Core.dll",
