@@ -191,7 +191,9 @@ jobs:
 
       - name: Verify manual correction matrix
         shell: pwsh
-        run: tests\Run-ManualCorrectionMatrixE2E.ps1 -Runs 3 -NoBuild
+        run: |
+          tests\Run-ManualCorrectionMatrixE2E.ps1 -Runs 2 -NoBuild
+          tests\Run-ManualCorrectionMatrixE2E.ps1 -Runs 1 -ShiftScroll -NoBuild
 
       - name: Verify installer existing-session guard
         shell: pwsh

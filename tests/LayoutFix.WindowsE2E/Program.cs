@@ -34,6 +34,7 @@ internal static class Program
         new("title-case", "Ghbdtn", "Привет"),
         new("uppercase", "GHBDTN", "ПРИВЕТ"),
         new("phrase", "ghbdtn vbh", "привет мир"),
+        new("mixed-selection", "ghbdtn  мир", "привет  мир"),
         new("reverse-phrase", "руддщ цщкдв", "hello world"),
         new("punctuation", "ghbdtn? vbh!", "привет, мир!"),
         new("numbers", "ntcn 123", "тест 123"),
@@ -243,6 +244,12 @@ internal static class Program
         {
             manualCorrectionMatrix = true;
             physicalIterations = ManualCorrectionCases.Length;
+            if (args.Length == 2 && args[1] == "--shift-scroll")
+            {
+                configuredHotkey = "Shift+Scroll";
+                configuredHotkeyVirtualKey = 0x91;
+            }
+            else if (args.Length != 1) return 64;
         }
         else if (args.Length >= 3 && args[0] == "--hotkey-vk-test")
         {

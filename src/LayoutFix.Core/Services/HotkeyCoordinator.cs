@@ -27,6 +27,8 @@ public class HotkeyCoordinator : IHotkeyCoordinator
     private const string TranslationBusyDiagnosticCode = "LF-TR-001";
     private const string MissingLayoutDiagnosticCode = "LF-LY-001";
     private const int QueueCapacity = 64;
+    private static readonly string CoreVersion =
+        typeof(HotkeyCoordinator).Assembly.GetName().Version?.ToString() ?? "unknown";
     private static readonly TimeSpan DefaultActionTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan BusyNotificationThrottle = TimeSpan.FromSeconds(2);
     // A physical hotkey can arrive twice around the completion boundary. Measure
@@ -396,7 +398,9 @@ public class HotkeyCoordinator : IHotkeyCoordinator
             {
                 _logger.LogInfo(
                     $"SupportDiagnostic: Phase=action-timing; Action={request.Action}; " +
-                    $"ElapsedMs={Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds:0}.");
+                    $"ElapsedMs={Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds:0}; " +
+                    $"QueueWaitMs={Stopwatch.GetElapsedTime(request.SubmittedAt, startedAt).TotalMilliseconds:0}; " +
+                    $"LastStage={progress.CurrentStage}; CoreVersion={CoreVersion}.");
                 if (request.IsHotkey)
                 {
                     Volatile.Write(ref _pendingHotkeyAction, 0);
@@ -726,6 +730,13 @@ public class HotkeyCoordinator : IHotkeyCoordinator
                     activeLayouts,
                     currentLayout);
                 var punctuationFallback = false;
+                if (converted == null && action == HotkeyAction.FixLayoutSelected &&
+                    TryCorrectMixedSelection(text, activeLayouts, out var mixed))
+                {
+                    LogLayoutAnalysis(action, text, currentLayout, true, true, null,
+                        mixed.TargetLayoutCode, true, "mixed-selection-dictionary");
+                    return (mixed.Replacement, mixed.TargetLayoutCode);
+                }
                 if (converted == null && action == HotkeyAction.FixLayoutSelected)
                 {
                     (converted, sourceLayout, targetLayout) = LayoutConverter.ConvertExplicitPunctuation(
@@ -763,6 +774,40 @@ public class HotkeyCoordinator : IHotkeyCoordinator
             default:
                 return (null, null);
         }
+    }
+
+    private bool TryCorrectMixedSelection(string text, IReadOnlyList<Layout> layouts,
+        out LayoutCorrectionSuggestion result)
+    {
+        result = default;
+        if (_dictionaryAnalyzer == null || text.Length > 256 || DescribeScript(text) != "mixed" ||
+            !text.All(c => char.IsLetter(c) || char.IsWhiteSpace(c))) return false;
+
+        // Only repair one independently verified word. Every untouched word
+        // must already be typeable in its destination keyboard layout.
+        var words = System.Text.RegularExpressions.Regex.Matches(text, @"\p{L}+");
+        if (words.Count is < 2 or > 24) return false;
+        foreach (var target in layouts)
+        {
+            var alphabet = target.Keys.Values.Concat(target.ShiftKeys.Values)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var foreign = words.Where(w => !w.Value.All(c => alphabet.Contains(c.ToString()))).Take(2).ToArray();
+            if (foreign.Length != 1) continue;
+            var word = foreign[0];
+            foreach (var source in layouts.Where(l => l != target))
+            {
+                if (!_dictionaryAnalyzer.TryGetCorrection(word.Value, source.EffectiveIdentifier, out var suggestion) ||
+                    !suggestion.IsConfidentForAutomaticCorrection ||
+                    !string.Equals(suggestion.TargetLayoutCode, target.EffectiveIdentifier, StringComparison.OrdinalIgnoreCase) ||
+                    !suggestion.Replacement.All(c => alphabet.Contains(c.ToString())) ||
+                    _layoutConverter.ConvertTo(suggestion.Replacement, source, target) != word.Value) continue;
+                var candidate = text.Remove(word.Index, word.Length).Insert(word.Index, suggestion.Replacement);
+                if (result != default && (candidate != result.Replacement ||
+                    suggestion.TargetLayoutCode != result.TargetLayoutCode)) return false;
+                result = suggestion with { Replacement = candidate };
+            }
+        }
+        return result != default;
     }
 
     private string? ConvertToLayoutCode(string text, string code)
@@ -868,7 +913,10 @@ public class HotkeyCoordinator : IHotkeyCoordinator
     private sealed record ActionRequest(
         HotkeyAction Action,
         TaskCompletionSource? Completion,
-        bool IsHotkey);
+        bool IsHotkey)
+    {
+        public long SubmittedAt { get; } = Stopwatch.GetTimestamp();
+    }
 
     private sealed class ActionExecutionProgress
     {

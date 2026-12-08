@@ -178,6 +178,27 @@ public class UIAutomationTests
         Assert.Equal("uk-UA@04220422", activeWindow.SwitchedLayout);
     }
 
+    [Theory]
+    [InlineData("ghbdtn  привет", true, "привет  привет")]
+    [InlineData("ghbdtn  привет", false, null)]
+    [InlineData("ghbdtn ghbdtn привет", true, null)]
+    [InlineData("ghbdtn/привет", true, null)]
+    [InlineData("hello привет", true, null)]
+    public async Task ExplicitMixedSelectionRequiresOneReversibleConfidentWord(
+        string text, bool confident, string? expected)
+    {
+        var transaction = new RecordingTextTransactionService(text);
+        using var coordinator = new HotkeyCoordinator(new FakeKeyboardHook(), transaction,
+            new FakeSettingsService(), new FakeKeyboardLayoutManager(), new LayoutConverter(),
+            new TextTransformer(), new TransliterationService(), new NumberToTextConverter(),
+            new NullLogger(), new RecordingActiveWindowProvider(), new NullSoundService(),
+            new FakeTranslationCoordinator(), new NullTranslatorWindowProvider(),
+            dictionaryAnalyzer: new FixedDictionaryAnalyzer(
+                new LayoutCorrectionSuggestion("привет", "ru-RU@04190419", confident)));
+        await coordinator.ExecuteActionAsync(HotkeyAction.FixLayoutSelected);
+        Assert.Equal(expected, transaction.ReplacementText);
+    }
+
     [Fact]
     public async Task FixLayout_ForSentence_DoesNotInvokeWordDictionaryTargeting()
     {

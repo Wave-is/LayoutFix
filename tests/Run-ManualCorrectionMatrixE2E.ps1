@@ -3,7 +3,8 @@ param(
     [ValidateRange(1, 100)]
     [int]$Runs = 3,
 
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    [switch]$ShiftScroll
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,6 +37,7 @@ $expectedCases = @(
     'title-case',
     'uppercase',
     'phrase',
+    'mixed-selection',
     'reverse-phrase',
     'punctuation',
     'numbers',
@@ -48,7 +50,9 @@ $expectedCases = @(
 
 for ($iteration = 1; $iteration -le $Runs; $iteration++) {
     $startedAt = [DateTime]::UtcNow
-    $output = @(& $harness '--manual-correction-matrix' 2>&1)
+    $matrixArgs = @('--manual-correction-matrix')
+    if ($ShiftScroll) { $matrixArgs += '--shift-scroll' }
+    $output = @(& $harness @matrixArgs 2>&1)
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0 -or -not (Test-Path -LiteralPath $result)) {
         $evidence = if (Test-Path -LiteralPath $result) {
@@ -66,7 +70,8 @@ for ($iteration = 1; $iteration -le $Runs; $iteration++) {
     $resultFile = Get-Item -LiteralPath $result
     $evidence = Get-Content -LiteralPath $result -Raw
     if ($resultFile.LastWriteTimeUtc -lt $startedAt -or
-        -not $evidence.Contains('verify:completed=12;requested=12;exit=0') -or
+        -not $evidence.Contains("verify:completed=$($expectedCases.Count);requested=$($expectedCases.Count);exit=0") -or
+        ($ShiftScroll -and -not $evidence.Contains('physical-hotkey:configured=Shift+Scroll;vk=0x91')) -or
         -not $evidence.Contains('finish:0') -or
         -not $evidence.Contains('privacy=True')) {
         throw (
