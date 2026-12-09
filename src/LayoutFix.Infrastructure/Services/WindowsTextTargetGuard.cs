@@ -914,14 +914,19 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
     internal static TextSelectionReadResult WithCaretWord(TextSelectionReadResult result, string left, string right)
     {
         static bool Part(char c) => char.IsLetterOrDigit(c) || c is '\'' or '’' or '-' or '_';
-        int start = left.Length, end = 0;
-        while (start > 0 && Part(left[start - 1])) start--;
-        while (end < right.Length && Part(right[end])) end++;
-        var length = left.Length - start + end;
-        if (length is 0 or > 256 || (start == left.Length && end == 0)) return result;
-        var token = left[start..] + right[..end];
+        var context = string.Concat(left, right);
+        bool At(int i) => Part(context[i]) ||
+            (context[i] is ',' or '.' or ';' or '[' or ']' or '`' &&
+             i > 0 && i + 1 < context.Length &&
+             char.IsAsciiLetter(context[i - 1]) && char.IsAsciiLetter(context[i + 1]));
+        int start = left.Length, end = start;
+        while (start > 0 && At(start - 1)) start--;
+        while (end < context.Length && At(end)) end++;
+        if (end - start is 0 or > 256) return result;
+        var token = context[start..end];
         return char.IsLetterOrDigit(token[0]) && char.IsLetterOrDigit(token[^1])
-            ? result with { WordAroundCaret = token, CaretAtWordEnd = end == 0 }
+            ? result with { WordAroundCaret = token, CaretAtWordEnd = end == left.Length,
+                CharactersToWordEnd = end - left.Length }
             : result;
     }
 

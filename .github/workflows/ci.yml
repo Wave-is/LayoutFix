@@ -50,6 +50,15 @@ jobs:
       - name: Build Windows E2E harness
         run: dotnet build tests\LayoutFix.WindowsE2E\LayoutFix.WindowsE2E.csproj -c Release --no-restore -p:TreatWarningsAsErrors=true /nodeReuse:false
 
+      - name: Verify Scroll Lock corrects the entire word under the caret
+        shell: pwsh
+        run: |
+          $harness = 'tests\LayoutFix.WindowsE2E\bin\Release\net8.0-windows\win-x64\LayoutFix.WindowsE2E.exe'
+          & $harness --split-word-scroll | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Native Scroll Lock regression: $LASTEXITCODE" }
+          & $harness --chrome-test input splitword | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Chrome Scroll Lock regression: $LASTEXITCODE" }
+
       - name: Verify canonical autostart registry command
         shell: pwsh
         run: tests\Run-AutoStartRegistryE2E.ps1

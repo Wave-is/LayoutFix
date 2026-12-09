@@ -223,6 +223,8 @@ internal static class Program
         var selectedPhrase = false;
         var steamCopyFixture = false;
         var middleOfWord = false;
+        var browserSplitWord = false;
+        var splitWordCaretTest = args.Length == 1 && args[0] == "--split-word-scroll";
         var holdHotkeyModifiersDuringAction = false;
         var earlyShiftReleaseMs = -1;
         ushort heldShiftKey = Win32.VK_LSHIFT;
@@ -239,6 +241,12 @@ internal static class Program
             {
                 return 64;
             }
+        }
+        else if (splitWordCaretTest)
+        {
+            configuredHotkey = "Scroll";
+            configuredHotkeyVirtualKey = 0x91;
+            physicalIterations = 1;
         }
         else if (args.Length >= 1 && args[0] == "--manual-correction-matrix")
         {
@@ -313,6 +321,8 @@ internal static class Program
                     browserCaretFallbackTest = true;
                 else if (browserMode == "middle")
                     middleOfWord = browserCaretFallbackTest = true;
+                else if (browserMode == "splitword")
+                    browserSplitWord = browserCaretFallbackTest = true;
                 else if (string.Equals(browserMode, "holdshift", StringComparison.OrdinalIgnoreCase))
                     holdHotkeyModifiersDuringAction = true;
                 else if (browserMode.StartsWith("release", StringComparison.Ordinal) && int.TryParse(browserMode[7..], out var releaseMs) && releaseMs >= 0 && releaseMs <= 500)
@@ -338,7 +348,7 @@ internal static class Program
                 configuredHotkey = "Shift+Scroll";
                 configuredHotkeyVirtualKey = 0x91;
             }
-            else if (selectedPhrase)
+            else if (selectedPhrase || browserSplitWord)
             {
                 configuredHotkey = "Scroll";
                 configuredHotkeyVirtualKey = 0x91;
@@ -388,7 +398,7 @@ internal static class Program
         [
             new HotkeyConfig
             {
-                Action = (browserCaretFallbackTest || selectedPhrase && !holdHotkeyModifiersDuringAction
+                Action = (splitWordCaretTest || browserCaretFallbackTest || selectedPhrase && !holdHotkeyModifiersDuringAction
                     ? HotkeyAction.FixLayout
                     : HotkeyAction.FixLayoutSelected).ToString(),
                 Hotkey = configuredHotkey,
@@ -664,7 +674,10 @@ internal static class Program
                     _exitCode = rejected && unchanged && clipboardUnchanged ? 0 : 90;
                     return;
                 }
-                var browserManualCase = browserNoOpSiblingLayoutTest
+                var browserManualCase = splitWordCaretTest
+                    ? new ManualCorrectionCase("split-word-caret", "left hj,jn right", "left робот right")
+                    : browserSplitWord ? new ManualCorrectionCase("split-word-browser", "left hj,jn", "left робот")
+                    : browserNoOpSiblingLayoutTest
                     ? new ManualCorrectionCase("no-op-sibling", "просто", "ghjcnj")
                     : selectedPhrase ? new ManualCorrectionCase("explicit-phrase", "ghbdtn vbh", "привет мир")
                     : new ManualCorrectionCase("default", "ghbdtn", "привет");
@@ -726,7 +739,7 @@ internal static class Program
                     if (browserCaretFallbackTest)
                     {
                         SendExternalKeys(0x23); // End: exercise previous-word fallback.
-                        if (middleOfWord)
+                        if (middleOfWord || browserSplitWord)
                             SendExternalKeys(0x25);
                     }
                     else
@@ -761,7 +774,8 @@ internal static class Program
                     {
                         editor.Text = manualCase.Input;
                         editor.Focus();
-                        editor.SelectAll();
+                        if (splitWordCaretTest) editor.Select("left hj".Length, 0);
+                        else editor.SelectAll();
                     }
                     else if (existingTextAppWindow == IntPtr.Zero)
                     {

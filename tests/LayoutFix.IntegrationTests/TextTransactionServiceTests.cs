@@ -7,6 +7,20 @@ namespace LayoutFix.IntegrationTests;
 public class TextTransactionServiceTests
 {
     [Theory]
+    [InlineData("left hj", ",jn right", "hj,jn", 3)]
+    [InlineData("left hj,jn", " right", "hj,jn", 0)]
+    [InlineData("left hj,jn", ", right", "hj,jn", 0)]
+    [InlineData("left g", ";t", "g;t", 2)]
+    [InlineData("left g", ".tn", "g.tn", 3)]
+    [InlineData("привет", ",мир", "привет", 0)]
+    public void CaretWordPreservesInteriorLayoutKeys(string left, string right, string word, int remaining)
+    {
+        var result = LayoutFix.Infrastructure.Services.WindowsTextTargetGuard.WithCaretWord(
+            TextSelectionReadResult.Verified(null), left, right);
+        Assert.Equal(word, result.WordAroundCaret);
+        Assert.Equal(remaining, result.CharactersToWordEnd);
+    }
+    [Theory]
     [InlineData("gjl'pl", "gjl'pl")]
     [InlineData("other gjl'pl", null)]
     public async Task ManualWordNeverAcceptsOnlySuffix(string extended, string? expected)

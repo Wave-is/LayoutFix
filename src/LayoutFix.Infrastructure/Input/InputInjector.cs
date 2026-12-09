@@ -58,6 +58,22 @@ public class InputInjector : IInputInjector
         await Task.Delay(15);
     }
 
+    public async Task MoveCaretRightAsync(int count)
+    {
+        if (count is < 1 or > 8) throw new ArgumentOutOfRangeException(nameof(count));
+        var payload = new Win32.INPUT[2 * count];
+        for (int i = 0; i < count; i++)
+        {
+            payload[2 * i] = CreateKeyboardInput(0x27, false);
+            payload[2 * i + 1] = CreateKeyboardInput(0x27, true);
+        }
+        var batch = CreateModifierSafeBatch(payload);
+        SendInputs(batch.Inputs, InputInjectionOperation.KeyCombination, count,
+            sent => Math.Clamp((sent - batch.PayloadStartIndex + 1) / 2, 0, count),
+            batch.PhysicalModifiersToRestore);
+        await Task.Delay(15);
+    }
+
     public async Task SendBackspacesAsync(int count)
     {
         if (count <= 0) return;

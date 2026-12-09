@@ -287,7 +287,16 @@ public sealed class TextTransactionService : ITextTransactionService
 
                     if (wordAroundCaret != null && !selectionRead.CaretAtWordEnd)
                     {
-                        await _input.SendKeyCombinationAsync(true, false, false, "right");
+                        // Ctrl+Right follows editor-specific punctuation stops and can
+                        // land at the next word. Move to the observed end instead.
+                        if (selectionRead.CharactersToWordEnd is < 1 or > 256) return null;
+                        for (int i = 0; i < selectionRead.CharactersToWordEnd; i += 8)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (InputChanged(captureInputGeneration) || !_activeWindow.IsSameActiveWindow(window))
+                                return null;
+                            await _input.MoveCaretRightAsync(Math.Min(8, selectionRead.CharactersToWordEnd - i));
+                        }
                         if (InputChanged(captureInputGeneration) || !_activeWindow.IsSameActiveWindow(window))
                             return null;
                     }

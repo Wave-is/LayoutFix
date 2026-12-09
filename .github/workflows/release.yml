@@ -194,6 +194,9 @@ jobs:
         run: |
           tests\Run-ManualCorrectionMatrixE2E.ps1 -Runs 2 -NoBuild
           tests\Run-ManualCorrectionMatrixE2E.ps1 -Runs 1 -ShiftScroll -NoBuild
+          $harness = 'tests\LayoutFix.WindowsE2E\bin\Release\net8.0-windows\win-x64\LayoutFix.WindowsE2E.exe'
+          & $harness --split-word-scroll | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Whole word under Scroll Lock failed: $LASTEXITCODE" }
 
       - name: Verify installer existing-session guard
         shell: pwsh

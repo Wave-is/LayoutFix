@@ -6,6 +6,19 @@ namespace LayoutFix.Tests;
 
 public class InputInjectorTests
 {
+    [Fact]
+    public async Task PartialCaretMovementReportsExactPrefixAndReleasesArrow()
+    {
+        var sizes = new List<int>();
+        var injector = new InputInjector(inputs =>
+        {
+            sizes.Add(inputs.Length);
+            return (uint)(sizes.Count == 1 ? 3 : inputs.Length);
+        }, _ => false);
+        var failure = await Assert.ThrowsAsync<InputInjectionException>(() => injector.MoveCaretRightAsync(3));
+        Assert.Equal(2, failure.AffectedUnitCount);
+        Assert.Equal(new[] { 6, 1 }, sizes);
+    }
     [Theory]
     [InlineData("F1", 0x70)]
     [InlineData("f12", 0x7B)]
