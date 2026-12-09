@@ -301,8 +301,16 @@ public sealed class AdobeInlineRenameTextAdapter : IDirectTextAdapter, IDisposab
     internal static bool TryReadNativeEditSelection(
         IntPtr editWindow,
         out string currentValue,
-        out string selectedText)
+        out string selectedText) =>
+        TryReadNativeEditSelection(editWindow, out currentValue, out selectedText, out _);
+
+    internal static bool TryReadNativeEditSelection(
+        IntPtr editWindow,
+        out string currentValue,
+        out string selectedText,
+        out int selectionStart)
     {
+        selectionStart = 0;
         currentValue = string.Empty;
         selectedText = string.Empty;
         if (editWindow == IntPtr.Zero ||
@@ -359,6 +367,7 @@ public sealed class AdobeInlineRenameTextAdapter : IDirectTextAdapter, IDisposab
         }
 
         selectedText = currentValue[start..end];
+        selectionStart = start;
         return true;
     }
 

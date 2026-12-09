@@ -365,13 +365,12 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
         ActiveWindowContext context, bool inspectWord, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!context.IsValid || !_activeWindow.IsSameActiveWindow(context) ||
-            !_selectionProbeGate.Wait(0))
+        if (!context.IsValid || !_activeWindow.IsSameActiveWindow(context))
         {
             return TextSelectionReadResult.Unsupported;
         }
 
-        var releaseGate = true;
+        var releaseGate = false;
         try
         {
             try
@@ -385,6 +384,28 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
                 return TextSelectionReadResult.Unsupported;
             }
 
+            // Classic Edit and its WinForms wrapper have authoritative UTF-16
+            // selection offsets even when the accessibility provider is busy.
+            var cls = WindowClass(context.FocusedWindow);
+            if ((string.Equals(cls, "Edit", StringComparison.OrdinalIgnoreCase) ||
+                 cls.StartsWith("WindowsForms10.EDIT.app.", StringComparison.OrdinalIgnoreCase)) &&
+                Win32.GetWindowThreadProcessId(context.FocusedWindow, out var owner) != 0 &&
+                owner == context.ProcessId && ProbeNativeEdit(context.FocusedWindow) == true &&
+                AdobeInlineRenameTextAdapter.TryReadNativeEditSelection(context.FocusedWindow,
+                    out var value, out var selected, out var start) &&
+                _activeWindow.IsSameActiveWindow(context))
+            {
+                LogSupportDiagnostic("observed", "selection-text",
+                    $"Probe=native-edit; Supported=True; Safe=True; Length={selected.Length}");
+                var native = TextSelectionReadResult.Verified(selected);
+                if (selected.Length != 0) return native;
+                native = native with { IsConfirmedCaret = true };
+                return inspectWord ? WithCaretWord(native,
+                    value[Math.Max(0, start - 257)..start],
+                    value[start..Math.Min(value.Length, start + 257)]) : native;
+            }
+            if (!_selectionProbeGate.Wait(0)) return TextSelectionReadResult.Unsupported;
+            releaseGate = true;
             var probeTask = Task.Run(
                 () => ProbeAutomationSelectedText(
                     context,
