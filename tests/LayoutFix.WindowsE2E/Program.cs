@@ -661,7 +661,13 @@ internal static class Program
                         await Task.Delay(25);
                         // Do not block the WinForms message pump with synchronous
                         // Flush while the physical action is still running.
-                        try { rejectionLog = File.Exists(logPath) ? File.ReadAllText(logPath) : string.Empty; }
+                        try
+                        {
+                            using var stream = new FileStream(logPath, FileMode.Open, FileAccess.Read,
+                                FileShare.ReadWrite | FileShare.Delete);
+                            using var reader = new StreamReader(stream);
+                            rejectionLog = await reader.ReadToEndAsync();
+                        }
                         catch (IOException) { rejectionLog = string.Empty; }
                     } while (!rejectionLog.Contains("Phase=action-timing", StringComparison.Ordinal) &&
                              DateTime.UtcNow < rejectionDeadline);
