@@ -39,7 +39,8 @@ for ($iteration = 1; $iteration -le $Runs; $iteration++) {
             "Auto-correction cold run $iteration/$Runs failed with exit code $exitCode.`n" +
             ($output -join [Environment]::NewLine))
     }
-    if (-not ($output -match 'auto-correction:result=0;')) {
+    if (-not ($output -match 'auto-correction:result=0;') -or
+        -not ($output -match 'chat-submit:count=1;draftEmpty=True')) {
         throw (
             "Auto-correction cold run $iteration/$Runs did not emit a success result.`n" +
             ($output -join [Environment]::NewLine))

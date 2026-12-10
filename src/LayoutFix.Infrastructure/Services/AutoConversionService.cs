@@ -11,6 +11,17 @@ public sealed class AutoConversionService : IDisposable
 {
     private const int MaximumWordLength = 128;
     private bool _skipUntilDelimiter;
+    private readonly Dictionary<string, long> _lastSkipLog = new();
+
+    // Called only by the single input-queue reader. No text, chat or key data.
+    private void LogSkip(string reason)
+    {
+        if (!_settingsService.Current.LoggingEnabled) return;
+        var now = Environment.TickCount64;
+        if (_lastSkipLog.TryGetValue(reason, out var last) && now - last < 10000) return;
+        _lastSkipLog[reason] = now;
+        _logger.LogInfo($"AutoDiagnostic: Phase=word-decision; Outcome=skipped; Reason={reason}.");
+    }
 
     private void InvalidateWord(string reason)
     {
@@ -156,6 +167,17 @@ public sealed class AutoConversionService : IDisposable
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        // Enter can submit a chat and Tab can switch fields. Neither is text
+        // that we own: the original physical key already reached the app.
+        if (observation.Key.Equals("enter", StringComparison.OrdinalIgnoreCase) ||
+            observation.Key.Equals("tab", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_typedUnits.Count > 0 && _settingsService.Current.LoggingEnabled)
+                _logger.LogInfo("AutoDiagnostic: Phase=word-boundary; Reason=command-key; Action=reset.");
+            _skipUntilDelimiter = false;
+            ResetWord();
+            return;
+        }
         if (_skipUntilDelimiter)
         {
             // After Select All the next typed character starts a replacement,
@@ -201,7 +223,10 @@ public sealed class AutoConversionService : IDisposable
             {
                 ResetWord();
                 if (IsAutoConversionBlacklisted())
+                {
+                    LogSkip("excluded-process");
                     return;
+                }
                 if (_targetGuard != null &&
                     !await _targetGuard.CanModifyAsync(currentWindow, cancellationToken))
                 {
@@ -273,7 +298,10 @@ public sealed class AutoConversionService : IDisposable
                 out var suffix);
             if (IsUserException(word) ||
                 (hasTrimmedCore && IsUserException(core)))
+            {
+                LogSkip("user-exception");
                 return;
+            }
 
             if (trigger.AllowsDictionaryCorrection &&
                 CanUseDictionaryAutomaticCorrection(word) &&
@@ -292,7 +320,10 @@ public sealed class AutoConversionService : IDisposable
                         !CanUseDictionaryAutomaticCorrection(core) ||
                         !_dictionaryAnalyzer.TryGetCorrection(core, currentLayout, out suggestion) ||
                         !suggestion.IsConfidentForAutomaticCorrection)
+                    {
+                        LogSkip("no-confident-candidate");
                         return;
+                    }
 
                     replacement = suggestion.Replacement;
                     targetLayoutCode = suggestion.TargetLayoutCode;
@@ -302,6 +333,7 @@ public sealed class AutoConversionService : IDisposable
             }
             else
             {
+                LogSkip("no-confident-candidate");
                 return;
             }
         }
@@ -854,24 +886,14 @@ public sealed class AutoConversionService : IDisposable
     {
         if (observation.Key.Equals("space", StringComparison.OrdinalIgnoreCase))
         {
-            trigger = new Trigger(" ", null);
+            trigger = new Trigger(" ");
             return true;
         }
-        if (observation.Key.Equals("enter", StringComparison.OrdinalIgnoreCase))
-        {
-            trigger = new Trigger(Environment.NewLine, "enter");
-            return true;
-        }
-        if (observation.Key.Equals("tab", StringComparison.OrdinalIgnoreCase))
-        {
-            trigger = new Trigger("\t", "tab");
-            return true;
-        }
-        if (!string.IsNullOrEmpty(observation.Text) && observation.Text.Any(char.IsPunctuation))
+        if (!string.IsNullOrEmpty(observation.Text) && !observation.Text.Any(char.IsControl) &&
+            observation.Text.Any(char.IsPunctuation))
         {
             trigger = new Trigger(
                 observation.Text,
-                null,
                 AllowsDictionaryCorrection: !IsTechnicalPunctuation(observation.Text));
             return true;
         }
@@ -884,9 +906,7 @@ public sealed class AutoConversionService : IDisposable
         text.IndexOfAny(['@', '_', '/', '\\', ':', '#', '[', ']', '{', '}', '(', ')']) >= 0;
 
     private Task SendTriggerAsync(Trigger trigger) =>
-        trigger.Key == null
-            ? _inputInjector.SendTextAsync(trigger.TextFallback)
-            : _inputInjector.SendKeyCombinationAsync(false, false, false, trigger.Key);
+        _inputInjector.SendTextAsync(trigger.TextFallback);
 
     private void ResetWord()
     {
@@ -923,7 +943,6 @@ public sealed class AutoConversionService : IDisposable
 
     private readonly record struct Trigger(
         string TextFallback,
-        string? Key,
         bool AllowsDictionaryCorrection = true);
 
     private enum AutoInjectionStage

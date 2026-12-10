@@ -6023,6 +6023,28 @@ internal static class Program
                     return;
                 }
 
+                // A chat clears its draft on Enter; a late correction must
+                // neither write into the empty draft nor submit a second time.
+                var submissions = new List<string>();
+                KeyEventHandler submit = (_, e) =>
+                {
+                    if (e.KeyCode != Keys.Enter) return;
+                    e.SuppressKeyPress = true;
+                    submissions.Add(editor.Text);
+                    editor.Clear();
+                };
+                editor.KeyDown += submit;
+                try
+                {
+                    editor.Clear();
+                    SendExternalKeys((ushort)'T', (ushort)'E', (ushort)'H', 0x0D);
+                    await Task.Delay(600);
+                    if (submissions.Count != 1 || submissions[0] != "teh" || editor.TextLength != 0)
+                        throw new InvalidOperationException("Auto-correction modified or resubmitted a sent draft.");
+                    Console.WriteLine("chat-submit:count=1;draftEmpty=True");
+                }
+                finally { editor.KeyDown -= submit; }
+
                 settings.Current.AutoConversionBlacklistedProcesses =
                     ["LayoutFix.WindowsE2E.exe"];
                 editor.Text = "BLACKLIST ";
@@ -6478,25 +6500,47 @@ internal static class Program
                 editor.Text = string.Empty;
                 rollbackSafetyEditor.Text = "SAFE";
                 editor.Focus();
+                var edits = new List<int>();
+                EventHandler recordLength = (_, _) => edits.Add(editor.TextLength);
+                editor.TextChanged += recordLength;
                 inputInjector.ArmNextTextFailure(async () =>
                 {
                     var focusCompleted = new TaskCompletionSource(
                         TaskCreationOptions.RunContinuationsAsynchronously);
-                    form.BeginInvoke(() =>
+                    form.BeginInvoke(new Action(async () =>
                     {
+                        // SendInput acceptance is not delivery to the UI. Move focus
+                        // only after the deletion being fault-tested has finished.
+                        var until = DateTime.UtcNow + TimeSpan.FromSeconds(1);
+                        while (editor.TextLength != 0 && DateTime.UtcNow < until)
+                            await Task.Delay(10);
+                        if (editor.TextLength != 0)
+                        {
+                            focusCompleted.TrySetException(new InvalidOperationException("Deletion did not complete."));
+                            return;
+                        }
                         rollbackSafetyEditor.SelectionStart = 0;
                         rollbackSafetyEditor.SelectionLength = 0;
                         rollbackSafetyEditor.Focus();
                         focusCompleted.TrySetResult();
-                    });
+                    }));
                     await focusCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
                 });
-                SendExternalKeys((ushort)'T', (ushort)'E', (ushort)'H', 0x0D);
+                // Exercise rollback on a printable delimiter, never on Submit.
+                SendExternalKeys((ushort)'T', (ushort)'E', (ushort)'H');
+                deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+                while (DateTime.UtcNow < deadline && editor.Text != "teh")
+                    await Task.Delay(10);
+                if (editor.Text != "teh" || editor.SelectionStart != 3 || editor.SelectionLength != 0)
+                    throw new InvalidOperationException("Unexpected rollback fixture precondition.");
+                SendExternalKeys(0x20);
                 await inputInjector.FailureObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
                 await Task.Delay(200);
+                editor.TextChanged -= recordLength;
                 if (rollbackSafetyEditor.Text != "SAFE" || editor.Text.Length != 0)
                 {
                     Console.Error.WriteLine(
+                        $"auto-correction:rollback-edit-lengths={string.Join(',', edits)};" +
                         $"auto-correction:unsafe-rollback-source={JsonSerializer.Serialize(editor.Text)};" +
                         $"target={JsonSerializer.Serialize(rollbackSafetyEditor.Text)}");
                     result = 83;

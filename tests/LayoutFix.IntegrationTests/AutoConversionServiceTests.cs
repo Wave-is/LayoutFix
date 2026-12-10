@@ -649,8 +649,29 @@ public class AutoConversionServiceTests
         Assert.Contains("the", input.SentText);
     }
 
+    [Theory]
+    [InlineData("enter")]
+    [InlineData("tab")]
+    public async Task CommandBoundaryLeavesSubmittedWordAloneAndResetsNextDraft(string key)
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector();
+        var settings = CreateSettings();
+        settings.Current.UserAutocorrect["teh"] = "the";
+        using var service = CreateService(hook, input, new FakeActiveWindowProvider(),
+            new FakeDictionaryAnalyzer(false), settings);
+        hook.Type(("t", "t"), ("e", "e"), ("h", "h"));
+        hook.Press(key);
+        hook.Type(("t", "t"), ("e", "e"), ("h", "h"));
+        hook.Press("space");
+        await input.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(4, input.BackspaceCount);
+        Assert.Equal(["the", " "], input.SentText);
+        Assert.Empty(input.CommandsSent);
+    }
+
     [Fact]
-    public async Task FailedReplacement_RestoresOriginalWordAndRealEnterTrigger()
+    public async Task FailedReplacement_RestoresOriginalWordAndSpace()
     {
         var hook = new FakeKeyboardHook();
         var input = new FailingReplacementInputInjector();
@@ -669,12 +690,12 @@ public class AutoConversionServiceTests
             new FakeActiveWindowProvider());
 
         hook.Type(("t", "t"), ("e", "e"), ("h", "h"));
-        hook.Press("enter");
+        hook.Press("space");
         await input.RollbackCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.Equal(4, input.BackspaceCount);
-        Assert.Equal(["the", "teh"], input.TextAttempts);
-        Assert.Equal(["enter"], input.KeysSent);
+        Assert.Equal(["the", "teh", " "], input.TextAttempts);
+        Assert.Empty(input.KeysSent);
     }
 
     [Fact]
@@ -696,7 +717,7 @@ public class AutoConversionServiceTests
             logger: logger);
 
         hook.Type(("t", "t"), ("e", "e"), ("h", "h"));
-        hook.Press("enter");
+        hook.Press("space");
         await input.FailureObserved.Task.WaitAsync(TimeSpan.FromSeconds(2));
         await logger.RollbackSkipped.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
@@ -725,12 +746,12 @@ public class AutoConversionServiceTests
             new FakeActiveWindowProvider());
 
         hook.Type(("t", "t"), ("e", "e"), ("h", "h"));
-        hook.Press("enter");
+        hook.Press("space");
         await input.RollbackCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.Equal([4, 3], input.BackspaceBatches);
-        Assert.Equal(["the", "teh"], input.SentText);
-        Assert.Equal(["enter", "enter"], input.KeysSent);
+        Assert.Equal(["the", " ", "teh", " "], input.SentText);
+        Assert.Empty(input.KeysSent);
     }
 
     [Fact]
@@ -1134,6 +1155,7 @@ public class AutoConversionServiceTests
 
     private sealed class RecordingInputInjector : IInputInjector
     {
+        public List<string> CommandsSent { get; } = [];
         public int BackspaceCount { get; private set; }
         public List<string> SentText { get; } = [];
         public TaskCompletionSource CorrectionCompleted { get; } =
@@ -1141,6 +1163,7 @@ public class AutoConversionServiceTests
 
         public Task SendKeyCombinationAsync(bool ctrl, bool alt, bool shift, string key)
         {
+            CommandsSent.Add(key);
             if (key is "enter" or "tab") CorrectionCompleted.TrySetResult();
             return Task.CompletedTask;
         }
@@ -1189,6 +1212,7 @@ public class AutoConversionServiceTests
         public Task SendTextAsync(string text)
         {
             TextAttempts.Add(text);
+            if (text == " ") RollbackCompleted.TrySetResult();
             if (_failFirstText)
             {
                 _failFirstText = false;
@@ -1215,12 +1239,6 @@ public class AutoConversionServiceTests
         public Task SendKeyCombinationAsync(bool ctrl, bool alt, bool shift, string key)
         {
             KeysSent.Add(key);
-            if (_failFirstTrigger)
-            {
-                _failFirstTrigger = false;
-                throw new InvalidOperationException("simulated trigger failure");
-            }
-            RollbackCompleted.TrySetResult();
             return Task.CompletedTask;
         }
 
@@ -1233,6 +1251,15 @@ public class AutoConversionServiceTests
         public Task SendTextAsync(string text)
         {
             SentText.Add(text);
+            if (text == " ")
+            {
+                if (_failFirstTrigger)
+                {
+                    _failFirstTrigger = false;
+                    throw new InvalidOperationException("simulated trigger failure");
+                }
+                RollbackCompleted.TrySetResult();
+            }
             return Task.CompletedTask;
         }
 
