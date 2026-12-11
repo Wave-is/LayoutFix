@@ -449,6 +449,114 @@ public class AutoConversionServiceTests
     }
 
     [Fact]
+    public async Task FastSubsequentWordTypingAfterSettle_StillCompletesCorrection()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector();
+        using var service = CreateService(
+            hook,
+            input,
+            new FakeActiveWindowProvider { LayoutCode = "ru-RU" },
+            new FakeDictionaryAnalyzer(true));
+
+        hook.Type(("h", "р"), ("e", "у"), ("l", "д"), ("l", "д"), ("o", "щ"));
+        hook.Press("space", " ");
+        await Task.Delay(110);
+        hook.Press("x", "ч");
+        await input.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(6, input.BackspaceCount);
+        Assert.Equal(["hello", " "], input.SentText);
+    }
+
+    [Fact]
+    public async Task AtomicWordAndTrigger_UsesSingleBatchWhenSupported()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new AtomicBatchInputInjector();
+        var settings = CreateSettings();
+        settings.Current.UserAutocorrect["teh"] = "the";
+        using var service = CreateService(
+            hook,
+            input,
+            new FakeActiveWindowProvider(),
+            new FakeDictionaryAnalyzer(false),
+            settings);
+
+        hook.Type(("t", "t"), ("e", "e"), ("h", "h"));
+        hook.Press("space", " ");
+        await input.AtomicCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal([(4, "the", " ")], input.AtomicBatches);
+        Assert.Equal(0, input.BackspaceCount);
+        Assert.Empty(input.SentText);
+    }
+
+    [Fact]
+    public async Task AtomicWordAndTriggerPartialFailure_RollsBackAffectedPrefix()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new PartialAtomicFailureInputInjector(affectedUnits: 6);
+        var settings = CreateSettings();
+        settings.Current.UserAutocorrect["teh"] = "the";
+        using var service = CreateService(
+            hook,
+            input,
+            new FakeActiveWindowProvider(),
+            new FakeDictionaryAnalyzer(false),
+            settings);
+
+        hook.Type(("t", "t"), ("e", "e"), ("h", "h"));
+        hook.Press("space", " ");
+        await input.RollbackCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal([2], input.BackspaceBatches);
+        Assert.Equal(["teh", " "], input.SentText);
+    }
+
+    [Fact]
+    public async Task TargetRejectionAtWordStart_RespectsLoggingSettingAndLogsAccurateReason()
+    {
+        var loggerSilent = new InfoRecordingLogger();
+        var hookSilent = new FakeKeyboardHook();
+        using (var silentService = CreateService(
+            hookSilent,
+            new RecordingInputInjector(),
+            new FakeActiveWindowProvider(),
+            new FakeDictionaryAnalyzer(false),
+            CreateSettings(),
+            new DenyTextTargetGuard(),
+            logger: loggerSilent))
+        {
+            hookSilent.Press("t", "t");
+            await Task.Delay(80);
+        }
+
+        Assert.Empty(loggerSilent.Infos);
+
+        var loggerVerbose = new InfoRecordingLogger();
+        var settingsVerbose = CreateSettings();
+        settingsVerbose.Current.LoggingEnabled = true;
+        var hookVerbose = new FakeKeyboardHook();
+        using (var verboseService = CreateService(
+            hookVerbose,
+            new RecordingInputInjector(),
+            new FakeActiveWindowProvider(),
+            new FakeDictionaryAnalyzer(false),
+            settingsVerbose,
+            new DenyTextTargetGuard(),
+            logger: loggerVerbose))
+        {
+            hookVerbose.Press("t", "t");
+            await Task.Delay(80);
+        }
+
+        Assert.Contains(
+            loggerVerbose.Infos,
+            message => message.Contains("Reason=target-rejected-at-word-start;", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task HeldModifier_PreventsInjectionAndLaterInputCancelsCorrection()
     {
         var hook = new FakeKeyboardHook();
@@ -1540,5 +1648,79 @@ public class AutoConversionServiceTests
         }
 
         public void LogError(string message, Exception? ex = null) { }
+    }
+
+    private sealed class InfoRecordingLogger : ILoggerService
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Infos { get; } = new();
+        public void LogInfo(string message) => Infos.Enqueue(message);
+        public void LogWarning(string message) { }
+        public void LogError(string message, Exception? ex = null) { }
+    }
+
+    private sealed class AtomicBatchInputInjector : IInputInjector
+    {
+        public List<(int DeletionCount, string Replacement, string Trigger)> AtomicBatches { get; } = [];
+        public int BackspaceCount { get; private set; }
+        public List<string> SentText { get; } = [];
+        public TaskCompletionSource AtomicCompleted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<bool> TryReplaceWordAndTriggerAsync(int deletionCount, string replacement, string triggerText)
+        {
+            AtomicBatches.Add((deletionCount, replacement, triggerText));
+            AtomicCompleted.TrySetResult();
+            return Task.FromResult(true);
+        }
+
+        public Task SendKeyCombinationAsync(bool ctrl, bool alt, bool shift, string key) => Task.CompletedTask;
+        public Task SendBackspacesAsync(int count) { BackspaceCount += count; return Task.CompletedTask; }
+        public Task SendTextAsync(string text) { SentText.Add(text); return Task.CompletedTask; }
+        public Task SelectWordLeftAsync() => Task.CompletedTask;
+        public Task WaitForModifiersReleaseAsync(int timeoutMs = 2000) => Task.CompletedTask;
+    }
+
+    private sealed class PartialAtomicFailureInputInjector(int affectedUnits) : IInputInjector
+    {
+        private bool _failOnce = true;
+        public List<int> BackspaceBatches { get; } = [];
+        public List<string> SentText { get; } = [];
+        public TaskCompletionSource RollbackCompleted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<bool> TryReplaceWordAndTriggerAsync(int deletionCount, string replacement, string triggerText)
+        {
+            if (_failOnce)
+            {
+                _failOnce = false;
+                throw new InputInjectionException(
+                    InputInjectionOperation.WordAndTrigger,
+                    deletionCount + replacement.Length + triggerText.Length,
+                    affectedUnits,
+                    (deletionCount + replacement.Length + triggerText.Length) * 2,
+                    affectedUnits * 2);
+            }
+
+            return Task.FromResult(false);
+        }
+
+        public Task SendKeyCombinationAsync(bool ctrl, bool alt, bool shift, string key) => Task.CompletedTask;
+
+        public Task SendBackspacesAsync(int count)
+        {
+            BackspaceBatches.Add(count);
+            return Task.CompletedTask;
+        }
+
+        public Task SendTextAsync(string text)
+        {
+            SentText.Add(text);
+            if (SentText.Count >= 2)
+                RollbackCompleted.TrySetResult();
+            return Task.CompletedTask;
+        }
+
+        public Task SelectWordLeftAsync() => Task.CompletedTask;
+        public Task WaitForModifiersReleaseAsync(int timeoutMs = 2000) => Task.CompletedTask;
     }
 }

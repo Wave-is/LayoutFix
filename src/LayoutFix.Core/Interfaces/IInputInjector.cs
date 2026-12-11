@@ -4,6 +4,12 @@ namespace LayoutFix.Core.Interfaces;
 
 public interface IInputInjector
 {
+    /// <summary>
+    /// If supported, enqueues backspaces, replacement text, and the trigger text
+    /// as a single ordered OS input batch.
+    /// </summary>
+    Task<bool> TryReplaceWordAndTriggerAsync(int deletionCount, string replacement, string triggerText) =>
+        Task.FromResult(false);
     Task SendKeyCombinationAsync(bool ctrl, bool alt, bool shift, string key);
     async Task MoveCaretRightAsync(int count)
     {

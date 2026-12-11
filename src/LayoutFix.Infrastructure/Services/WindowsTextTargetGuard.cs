@@ -106,7 +106,7 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
         _integrityProbe = integrityProbe;
         _settingsService = settingsService;
         _compatibilityFallbackProbe = compatibilityFallbackProbe ?? ProbeChromiumRootPane;
-        _focusRetryCandidate = focusRetryCandidate ?? IsChromiumTopLevelWindow;
+        _focusRetryCandidate = focusRetryCandidate ?? IsChromiumFocusRetryTarget;
     }
 
     public async Task<bool> CanModifyAsync(
@@ -511,29 +511,64 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
     private static bool ProbeAutomationFocusedElement(
         ActiveWindowContext context,
         ILoggerService? logger,
-        Func<bool>? diagnosticsEnabled)
+        Func<bool>? diagnosticsEnabled) =>
+        TryInspectFocusedAutomationTarget(
+            context,
+            includeCombinedSelectionFlag: false,
+            logger,
+            diagnosticsEnabled,
+            out var editable,
+            out _,
+            out _) && editable;
+
+    private static bool TryInspectFocusedAutomationTarget(
+        ActiveWindowContext context,
+        bool includeCombinedSelectionFlag,
+        ILoggerService? logger,
+        Func<bool>? diagnosticsEnabled,
+        out bool editable,
+        out TextPattern? textPattern,
+        out TextPatternRange? verifiedGroupSelection)
     {
-        var element = AutomationElement.FocusedElement;
+        editable = false;
+        textPattern = null;
+        verifiedGroupSelection = null;
+
+        // Acquire metadata once per probe, not once per property access across
+        // the target process. Never reuse this snapshot for the next operation.
+        var request = new CacheRequest { TreeScope = TreeScope.Element };
+        request.Add(AutomationElement.ControlTypeProperty);
+        request.Add(AutomationElement.ClassNameProperty);
+        request.Add(AutomationElement.IsEnabledProperty);
+        request.Add(AutomationElement.IsKeyboardFocusableProperty);
+        request.Add(AutomationElement.HasKeyboardFocusProperty);
+        request.Add(AutomationElement.IsPasswordProperty);
+        request.Add(AutomationElement.ProcessIdProperty);
+        request.Add(ValuePattern.Pattern);
+        request.Add(ValuePattern.IsReadOnlyProperty);
+        request.Add(TextPattern.Pattern);
+        AutomationElement? element;
+        using (request.Activate()) element = AutomationElement.FocusedElement;
         if (element == null)
         {
             LogAutomationDiagnostic(logger, diagnosticsEnabled, "FocusedElement=unavailable");
             return false;
         }
 
-        if (!BelongsToTarget(element, context))
+        var current = element.Cached;
+        if (!BelongsToTarget(element, current.ProcessId, context))
         {
             LogAutomationDiagnostic(logger, diagnosticsEnabled, "ProcessMatch=False");
             return false;
         }
 
-        var current = element.Current;
         var hasWritableValuePattern = false;
-        if (element.TryGetCurrentPattern(
+        if (element.TryGetCachedPattern(
                 ValuePattern.Pattern,
                 out var valuePatternObject) &&
             valuePatternObject is ValuePattern valuePattern)
         {
-            hasWritableValuePattern = !valuePattern.Current.IsReadOnly;
+            hasWritableValuePattern = !valuePattern.Cached.IsReadOnly;
         }
 
         // Browser contenteditable and document-style editors commonly expose
@@ -543,10 +578,13 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
         var isEditOrDocument = current.ControlType is not null &&
             (current.ControlType == ControlType.Edit ||
              current.ControlType == ControlType.Document);
-        var hasTextPattern = element.TryGetCurrentPattern(TextPattern.Pattern, out var textPatternObject);
+        var hasTextPattern = element.TryGetCachedPattern(
+            TextPattern.Pattern,
+            out var patternObject);
+        textPattern = patternObject as TextPattern;
         var writableGroup = ProbeWritableChromiumGroup(
-            context, current, textPatternObject as TextPattern, logger, diagnosticsEnabled, out _);
-        var accepted = IsEditableAutomationTarget(
+            context, current, textPattern, logger, diagnosticsEnabled, out verifiedGroupSelection);
+        editable = IsEditableAutomationTarget(
             current.IsEnabled,
             current.IsKeyboardFocusable,
             current.IsPassword,
@@ -554,8 +592,9 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
             isEditOrDocument,
             hasTextPattern,
             writableGroup);
-        if (accepted && current.ProcessId != context.ProcessId && !hasWritableValuePattern)
-            accepted = HasWritableSelection(textPatternObject as TextPattern);
+        if (editable && current.ProcessId != context.ProcessId && !hasWritableValuePattern)
+            editable = HasWritableSelection(textPattern);
+        var combinedSuffix = includeCombinedSelectionFlag ? "; CombinedSelectionProbe=True" : string.Empty;
         LogAutomationDiagnostic(
             logger,
             diagnosticsEnabled,
@@ -563,8 +602,8 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
             $"Class={DiagnosticValue(current.ClassName)}; Enabled={current.IsEnabled}; " +
             $"KeyboardFocusable={current.IsKeyboardFocusable}; Password={current.IsPassword}; " +
             $"WritableValuePattern={hasWritableValuePattern}; EditOrDocument={isEditOrDocument}; " +
-            $"TextPattern={hasTextPattern}; Editable={accepted}");
-        return accepted;
+            $"TextPattern={hasTextPattern}; Editable={editable}{combinedSuffix}");
+        return true;
     }
 
     internal static bool IsEditableAutomationTarget(
@@ -642,6 +681,9 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
 
     private static bool ProbeChromiumRootPane(ActiveWindowContext context)
     {
+        if (!IsChromeWidget(context.ForegroundWindow))
+            return false;
+
         try
         {
             var element = AutomationElement.FocusedElement;
@@ -650,7 +692,7 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
 
             var current = element.Current;
             return IsChromiumRootPaneFallbackCandidate(
-                WindowClass(context.ForegroundWindow),
+                "Chrome_WidgetWin_1",
                 current.ProcessId,
                 context.ProcessId,
                 current.IsPassword,
@@ -663,8 +705,14 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
         }
     }
 
-    private static bool IsChromiumTopLevelWindow(ActiveWindowContext context) =>
-        IsChromeWidget(context.ForegroundWindow);
+    private static bool IsChromiumFocusRetryTarget(ActiveWindowContext context) =>
+        IsChromiumFocusRetryCandidate(
+            WindowClass(context.ForegroundWindow),
+            WindowClass(context.FocusedWindow));
+
+    internal static bool IsChromiumFocusRetryCandidate(string foregroundClass, string focusedClass) =>
+        string.Equals(foregroundClass, "Chrome_WidgetWin_1", StringComparison.Ordinal) ||
+        string.Equals(focusedClass, "Chrome_WidgetWin_1", StringComparison.Ordinal);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool IsChild(nint parent, nint child);
@@ -677,9 +725,8 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
             pattern.DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute) is false;
     }
 
-    private static bool BelongsToTarget(AutomationElement element, ActiveWindowContext context)
+    private static bool BelongsToTarget(AutomationElement element, int pid, ActiveWindowContext context)
     {
-        var pid = element.Current.ProcessId;
         if (pid == context.ProcessId) return true;
         if (pid <= 0 || WindowsCompatibilityProbe.GetTargetInputAccess((uint)pid) != TargetInputAccess.Allowed ||
             Win32.GetForegroundWindow() != context.ForegroundWindow ||
@@ -703,7 +750,7 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
         var probe = Task.Run(() =>
         {
             var focused = AutomationElement.FocusedElement;
-            if (focused == null || !BelongsToTarget(focused, context)) return false;
+            if (focused == null || !BelongsToTarget(focused, focused.Current.ProcessId, context)) return false;
             var current = focused.Current;
             if (!current.IsEnabled || current.IsPassword) return false;
             if (current.ControlType != ControlType.Document && current.ControlType != ControlType.Edit &&
@@ -812,7 +859,7 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
         ActiveWindowContext context)
     {
         var element = AutomationElement.FocusedElement;
-        if (element == null || !BelongsToTarget(element, context) ||
+        if (element == null || !BelongsToTarget(element, element.Current.ProcessId, context) ||
             !element.TryGetCurrentPattern(TextPattern.Pattern, out var patternObject) ||
             patternObject is not TextPattern textPattern)
         {
@@ -834,71 +881,19 @@ public sealed class WindowsTextTargetGuard : ITextTargetGuard, IDisposable
         ILoggerService? logger = null,
         Func<bool>? diagnosticsEnabled = null)
     {
-        // Acquire metadata once per probe, not once per property access across
-        // the browser process. Never reuse this snapshot for the next operation.
-        var request = new CacheRequest { TreeScope = TreeScope.Element };
-        request.Add(AutomationElement.ControlTypeProperty);
-        request.Add(AutomationElement.ClassNameProperty);
-        request.Add(AutomationElement.IsEnabledProperty);
-        request.Add(AutomationElement.IsKeyboardFocusableProperty);
-        request.Add(AutomationElement.HasKeyboardFocusProperty);
-        request.Add(AutomationElement.IsPasswordProperty);
-        request.Add(AutomationElement.ProcessIdProperty);
-        request.Add(ValuePattern.Pattern);
-        request.Add(ValuePattern.IsReadOnlyProperty);
-        request.Add(TextPattern.Pattern);
-        AutomationElement? element;
-        using (request.Activate()) element = AutomationElement.FocusedElement;
-        if (element == null)
+        if (!TryInspectFocusedAutomationTarget(
+                context,
+                includeCombinedSelectionFlag: true,
+                logger,
+                diagnosticsEnabled,
+                out var editable,
+                out var textPattern,
+                out var verifiedGroupSelection) ||
+            !editable ||
+            textPattern == null)
         {
-            LogAutomationDiagnostic(logger, diagnosticsEnabled, "FocusedElement=unavailable");
             return TextSelectionReadResult.Unsupported;
         }
-
-        var current = element.Cached;
-        if (!BelongsToTarget(element, context))
-        {
-            LogAutomationDiagnostic(logger, diagnosticsEnabled, "ProcessMatch=False");
-            return TextSelectionReadResult.Unsupported;
-        }
-
-        var hasWritableValuePattern = false;
-        if (element.TryGetCachedPattern(
-                ValuePattern.Pattern,
-                out var valuePatternObject) &&
-            valuePatternObject is ValuePattern valuePattern)
-        {
-            hasWritableValuePattern = !valuePattern.Cached.IsReadOnly;
-        }
-
-        var isEditOrDocument = current.ControlType is not null &&
-            (current.ControlType == ControlType.Edit ||
-             current.ControlType == ControlType.Document);
-        var hasTextPattern = element.TryGetCachedPattern(
-            TextPattern.Pattern,
-            out var patternObject);
-        var writableGroup = ProbeWritableChromiumGroup(
-            context, current, patternObject as TextPattern, logger, diagnosticsEnabled, out var verifiedGroupSelection);
-        var editable = IsEditableAutomationTarget(
-            current.IsEnabled,
-            current.IsKeyboardFocusable,
-            current.IsPassword,
-            hasWritableValuePattern,
-            isEditOrDocument,
-            hasTextPattern,
-            writableGroup);
-        if (editable && current.ProcessId != context.ProcessId && !hasWritableValuePattern)
-            editable = HasWritableSelection(patternObject as TextPattern);
-        LogAutomationDiagnostic(
-            logger,
-            diagnosticsEnabled,
-            $"ProcessMatch=True; ControlType={DiagnosticValue(current.ControlType?.ProgrammaticName)}; " +
-            $"Class={DiagnosticValue(current.ClassName)}; Enabled={current.IsEnabled}; " +
-            $"KeyboardFocusable={current.IsKeyboardFocusable}; Password={current.IsPassword}; " +
-            $"WritableValuePattern={hasWritableValuePattern}; EditOrDocument={isEditOrDocument}; " +
-            $"TextPattern={hasTextPattern}; Editable={editable}; CombinedSelectionProbe=True");
-        if (!editable || patternObject is not TextPattern textPattern)
-            return TextSelectionReadResult.Unsupported;
 
         // Read the same range whose attributes were verified, not a second
         // potentially changed selection. This also avoids another UIA round trip.

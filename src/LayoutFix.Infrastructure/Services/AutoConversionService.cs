@@ -25,14 +25,15 @@ public sealed class AutoConversionService : IDisposable
 
     private void InvalidateWord(string reason)
     {
-        _logger.LogInfo($"AutoDiagnostic: Phase=word-boundary; Reason={reason}; BufferedElements={_typedUnits.Count}; Action=skip-until-delimiter.");
+        if (_settingsService.Current.LoggingEnabled)
+            _logger.LogInfo($"AutoDiagnostic: Phase=word-boundary; Reason={reason}; BufferedElements={_typedUnits.Count}; Action=skip-until-delimiter.");
         ResetWord();
         _skipUntilDelimiter = true;
     }
     private const int MinimumAutomaticLayoutWordLength = 3;
     private const int ModifierReleaseTimeoutMilliseconds = 250;
     private const int LayoutActivationTimeoutMilliseconds = 250;
-    private const int TargetInputSettleDelayMilliseconds = 250;
+    private const int TargetInputSettleDelayMilliseconds = 35;
     private readonly IKeyboardHook _keyboardHook;
     private readonly IMouseHook _mouseHook;
     private readonly ISettingsService _settingsService;
@@ -221,7 +222,9 @@ public sealed class AutoConversionService : IDisposable
 
             if (_typedUnits.Count == 0 || currentWindow != _wordWindow)
             {
-                ResetWord();
+                var hadBufferedToken = _typedUnits.Count > 0;
+                if (hadBufferedToken)
+                    ResetWord();
                 if (IsAutoConversionBlacklisted())
                 {
                     LogSkip("excluded-process");
@@ -230,7 +233,9 @@ public sealed class AutoConversionService : IDisposable
                 if (_targetGuard != null &&
                     !await _targetGuard.CanModifyAsync(currentWindow, cancellationToken))
                 {
-                    InvalidateWord("target-rejected-mid-token");
+                    InvalidateWord(hadBufferedToken
+                        ? "target-rejected-on-focus-change"
+                        : "target-rejected-at-word-start");
                     return;
                 }
                 cancellationToken.ThrowIfCancellationRequested();
@@ -464,13 +469,19 @@ public sealed class AutoConversionService : IDisposable
         var injectionStage = AutoInjectionStage.Deletion;
         try
         {
-            await _inputInjector.SendBackspacesAsync(requestedDeletionCount);
-            deletedUnitCount = requestedDeletionCount;
-            injectionStage = AutoInjectionStage.Replacement;
-            await _inputInjector.SendTextAsync(replacement);
-            replacementAffectedUtf16Length = replacement.Length;
-            injectionStage = AutoInjectionStage.Trigger;
-            await SendTriggerAsync(trigger);
+            if (!await _inputInjector.TryReplaceWordAndTriggerAsync(
+                    requestedDeletionCount,
+                    replacement,
+                    trigger.TextFallback))
+            {
+                await _inputInjector.SendBackspacesAsync(requestedDeletionCount);
+                deletedUnitCount = requestedDeletionCount;
+                injectionStage = AutoInjectionStage.Replacement;
+                await _inputInjector.SendTextAsync(replacement);
+                replacementAffectedUtf16Length = replacement.Length;
+                injectionStage = AutoInjectionStage.Trigger;
+                await SendTriggerAsync(trigger);
+            }
         }
         catch (Exception ex)
         {
@@ -478,6 +489,26 @@ public sealed class AutoConversionService : IDisposable
             {
                 switch (injectionStage)
                 {
+                    case AutoInjectionStage.Deletion
+                        when injectionException.Operation == InputInjectionOperation.WordAndTrigger:
+                        deletedUnitCount = Math.Min(
+                            requestedDeletionCount,
+                            injectionException.AffectedUnitCount);
+                        var insertedUtf16 = Math.Max(
+                            0,
+                            injectionException.AffectedUnitCount - requestedDeletionCount);
+                        replacementAffectedUtf16Length = Math.Min(
+                            insertedUtf16,
+                            replacement.Length);
+                        var triggerAcceptedUtf16 = Math.Max(
+                            0,
+                            insertedUtf16 - replacement.Length);
+                        triggerAffectedTextElementCount = triggerAcceptedUtf16 == 0
+                            ? 0
+                            : CountTextElements(trigger.TextFallback[..Math.Min(
+                                trigger.TextFallback.Length,
+                                triggerAcceptedUtf16)]);
+                        break;
                     case AutoInjectionStage.Deletion
                         when injectionException.Operation == InputInjectionOperation.Backspace:
                         deletedUnitCount = Math.Min(

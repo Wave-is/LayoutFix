@@ -125,6 +125,86 @@ public class InputInjector : IInputInjector
         var textUnits = CreateTextInjectionUnits(text);
         var payload = new Win32.INPUT[textUnits.Count * 2];
         var inputIndex = 0;
+        AppendUnicodeTextUnits(payload, ref inputIndex, textUnits);
+
+        var batch = CreateModifierSafeBatch(payload);
+        SendInputs(
+            batch.Inputs,
+            InputInjectionOperation.Text,
+            requestedUnitCount: text.Length,
+            affectedUnitCount: sent => textUnits
+                .Take(Math.Min(
+                    textUnits.Count,
+                    (Math.Max(0, sent - batch.PayloadStartIndex) + 1) / 2))
+                .Sum(unit => unit.SourceUtf16Length),
+            batch.PhysicalModifiersToRestore);
+        // Short manual corrections do not need the same queue-settle budget as
+        // a batch containing hundreds or thousands of Unicode key events. Keep
+        // one scheduler turn so the target can consume the atomic SendInput
+        // batch before the coordinator releases its hotkey slot.
+        await Task.Delay(textUnits.Count <= ShortTextUnitLimit
+            ? ShortTextSettleDelayMilliseconds
+            : LongTextSettleDelayMilliseconds);
+    }
+
+    public async Task<bool> TryReplaceWordAndTriggerAsync(
+        int deletionCount,
+        string replacement,
+        string triggerText)
+    {
+        if (deletionCount <= 0 || string.IsNullOrEmpty(replacement) || string.IsNullOrEmpty(triggerText))
+            return false;
+
+        var replacementUnits = CreateTextInjectionUnits(replacement);
+        var triggerUnits = CreateTextInjectionUnits(triggerText);
+        var textUnitCount = replacementUnits.Count + triggerUnits.Count;
+        var payload = new Win32.INPUT[(deletionCount + textUnitCount) * 2];
+        var inputIndex = 0;
+        for (var i = 0; i < deletionCount; i++)
+        {
+            payload[inputIndex++] = CreateKeyboardInput(0x08, false);
+            payload[inputIndex++] = CreateKeyboardInput(0x08, true);
+        }
+        AppendUnicodeTextUnits(payload, ref inputIndex, replacementUnits);
+        AppendUnicodeTextUnits(payload, ref inputIndex, triggerUnits);
+
+        var requestedUnits = deletionCount + replacement.Length + triggerText.Length;
+        var batch = CreateModifierSafeBatch(payload);
+        var backspaceEventCount = deletionCount * 2;
+        var allTextUnits = new List<TextInjectionUnit>(textUnitCount);
+        allTextUnits.AddRange(replacementUnits);
+        allTextUnits.AddRange(triggerUnits);
+
+        SendInputs(
+            batch.Inputs,
+            InputInjectionOperation.WordAndTrigger,
+            requestedUnitCount: requestedUnits,
+            affectedUnitCount: sent =>
+            {
+                var payloadEvents = Math.Max(0, sent - batch.PayloadStartIndex);
+                if (payloadEvents <= backspaceEventCount)
+                    return Math.Min(deletionCount, (payloadEvents + 1) / 2);
+
+                var acceptedTextUnits = Math.Min(
+                    allTextUnits.Count,
+                    (payloadEvents - backspaceEventCount + 1) / 2);
+                return deletionCount + allTextUnits
+                    .Take(acceptedTextUnits)
+                    .Sum(unit => unit.SourceUtf16Length);
+            },
+            batch.PhysicalModifiersToRestore);
+
+        await Task.Delay(textUnitCount <= ShortTextUnitLimit
+            ? ShortTextSettleDelayMilliseconds
+            : LongTextSettleDelayMilliseconds);
+        return true;
+    }
+
+    private static void AppendUnicodeTextUnits(
+        Win32.INPUT[] payload,
+        ref int inputIndex,
+        IReadOnlyList<TextInjectionUnit> textUnits)
+    {
         foreach (var unit in textUnits)
         {
             var down = new Win32.INPUT { type = Win32.INPUT_KEYBOARD };
@@ -147,25 +227,6 @@ public class InputInjector : IInputInjector
             };
             payload[inputIndex++] = up;
         }
-
-        var batch = CreateModifierSafeBatch(payload);
-        SendInputs(
-            batch.Inputs,
-            InputInjectionOperation.Text,
-            requestedUnitCount: text.Length,
-            affectedUnitCount: sent => textUnits
-                .Take(Math.Min(
-                    textUnits.Count,
-                    (Math.Max(0, sent - batch.PayloadStartIndex) + 1) / 2))
-                .Sum(unit => unit.SourceUtf16Length),
-            batch.PhysicalModifiersToRestore);
-        // Short manual corrections do not need the same queue-settle budget as
-        // a batch containing hundreds or thousands of Unicode key events. Keep
-        // one scheduler turn so the target can consume the atomic SendInput
-        // batch before the coordinator releases its hotkey slot.
-        await Task.Delay(textUnits.Count <= ShortTextUnitLimit
-            ? ShortTextSettleDelayMilliseconds
-            : LongTextSettleDelayMilliseconds);
     }
 
     private static List<TextInjectionUnit> CreateTextInjectionUnits(string text)

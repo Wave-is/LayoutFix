@@ -6051,6 +6051,29 @@ internal static class Program
                 }
                 finally { editor.KeyDown -= submit; }
 
+                // Fast human typing (~110 ms after Space) must still auto-correct
+                // the preceding word instead of cancelling in a long settle delay.
+                editor.Clear();
+                SendExternalKeys((ushort)'Y', (ushort)'T', (ushort)'N', 0x20);
+                await Task.Delay(110);
+                SendExternalKeys((ushort)'X');
+                deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+                while (DateTime.UtcNow < deadline && editor.Text != "нет ч" && editor.Text != "нет x")
+                    await Task.Delay(20);
+                if (editor.Text != "нет ч" && editor.Text != "нет x")
+                {
+                    Console.Error.WriteLine($"auto-correction:fast-typing={JsonSerializer.Serialize(editor.Text)}");
+                    result = 104;
+                    return;
+                }
+                InputLanguage.CurrentInputLanguage = englishInputLanguage;
+                deadline = DateTime.UtcNow + TimeSpan.FromSeconds(1);
+                while (DateTime.UtcNow < deadline &&
+                       !string.Equals(InputLanguage.CurrentInputLanguage.Culture.Name, "en-US", StringComparison.OrdinalIgnoreCase))
+                {
+                    await Task.Delay(10);
+                }
+
                 settings.Current.AutoConversionBlacklistedProcesses =
                     ["LayoutFix.WindowsE2E.exe"];
                 editor.Text = "BLACKLIST ";
@@ -7750,6 +7773,14 @@ internal static class Program
 
         public void ArmPartialBackspaceFailure(int acceptedPresses) =>
             Interlocked.Exchange(ref _acceptedBackspacePresses, acceptedPresses);
+
+        public Task<bool> TryReplaceWordAndTriggerAsync(
+            int deletionCount,
+            string replacement,
+            string triggerText) =>
+            Volatile.Read(ref _acceptedBackspacePresses) < 0 && Volatile.Read(ref _beforeFailure) == null
+                ? inner.TryReplaceWordAndTriggerAsync(deletionCount, replacement, triggerText)
+                : Task.FromResult(false);
 
         public Task SendKeyCombinationAsync(bool ctrl, bool alt, bool shift, string key) =>
             inner.SendKeyCombinationAsync(ctrl, alt, shift, key);

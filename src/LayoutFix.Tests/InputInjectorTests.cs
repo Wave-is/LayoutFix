@@ -251,4 +251,61 @@ public class InputInjectorTests
         Assert.Equal((ushort)shiftKey, sentInputs[3].u.ki.wVk);
         Assert.Equal(0u, sentInputs[3].u.ki.dwFlags & Win32.KEYEVENTF_KEYUP);
     }
+
+    [Fact]
+    public async Task AtomicWordAndTrigger_SendsBackspacesReplacementAndTriggerInOneBatch()
+    {
+        Win32.INPUT[]? sentInputs = null;
+        var injector = new InputInjector(
+            inputs =>
+            {
+                sentInputs = inputs;
+                return (uint)inputs.Length;
+            },
+            virtualKey => virtualKey == Win32.VK_RSHIFT);
+
+        var handled = await injector.TryReplaceWordAndTriggerAsync(4, "the", " ");
+
+        Assert.True(handled);
+        Assert.NotNull(sentInputs);
+        // 1 Shift up + 4 Backspace pairs (8) + "the" pairs (6) + " " pair (2) + 1 Shift down = 18
+        Assert.Equal(18, sentInputs!.Length);
+        Assert.Equal((ushort)Win32.VK_RSHIFT, sentInputs[0].u.ki.wVk);
+        Assert.NotEqual(0u, sentInputs[0].u.ki.dwFlags & Win32.KEYEVENTF_KEYUP);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal((ushort)0x08, sentInputs[1 + i * 2].u.ki.wVk);
+            Assert.Equal((ushort)0x08, sentInputs[2 + i * 2].u.ki.wVk);
+        }
+        Assert.Equal((ushort)'t', sentInputs[9].u.ki.wScan);
+        Assert.Equal((ushort)'h', sentInputs[11].u.ki.wScan);
+        Assert.Equal((ushort)'e', sentInputs[13].u.ki.wScan);
+        Assert.Equal((ushort)' ', sentInputs[15].u.ki.wScan);
+        Assert.Equal((ushort)Win32.VK_RSHIFT, sentInputs[17].u.ki.wVk);
+        Assert.Equal(0u, sentInputs[17].u.ki.dwFlags & Win32.KEYEVENTF_KEYUP);
+    }
+
+    [Theory]
+    [InlineData(5, 3)]
+    [InlineData(11, 6)]
+    [InlineData(15, 8)]
+    public async Task PartialAtomicWordAndTrigger_ReportsExactAffectedUnits(
+        int acceptedEvents,
+        int expectedAffectedUnits)
+    {
+        var callSizes = new List<int>();
+        var injector = new InputInjector(inputs =>
+        {
+            callSizes.Add(inputs.Length);
+            return (uint)(callSizes.Count == 1 ? acceptedEvents : inputs.Length);
+        });
+
+        var exception = await Assert.ThrowsAsync<InputInjectionException>(
+            () => injector.TryReplaceWordAndTriggerAsync(4, "the", " "));
+
+        Assert.Equal(InputInjectionOperation.WordAndTrigger, exception.Operation);
+        Assert.Equal(8, exception.RequestedUnitCount);
+        Assert.Equal(expectedAffectedUnits, exception.AffectedUnitCount);
+        Assert.Equal(2, callSizes.Count);
+    }
 }

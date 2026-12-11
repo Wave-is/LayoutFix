@@ -45,6 +45,22 @@ public class WindowsTextTargetGuardTests
     }
 
     [Theory]
+    [InlineData("Chrome_WidgetWin_1", "Chrome_WidgetWin_1", true)]
+    [InlineData("Tauri Window", "Chrome_WidgetWin_1", true)]
+    [InlineData("Chrome_WidgetWin_1", "Chrome_RenderWidgetHostHWND", true)]
+    [InlineData("Qt6121QWindowIcon", "Qt6121QWindowIcon", false)]
+    [InlineData("sciter-frame", "TV_REMOTEDESKTOP_CLASS", false)]
+    public void ChromiumFocusRetry_IncludesEmbeddedChromeWidgetHostWindows(
+        string foregroundClass,
+        string focusedClass,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            WindowsTextTargetGuard.IsChromiumFocusRetryCandidate(foregroundClass, focusedClass));
+    }
+
+    [Theory]
     [InlineData(true, true, false, true, true, true)]
     [InlineData(true, true, false, true, false, false)]
     [InlineData(true, true, false, false, true, false)]
