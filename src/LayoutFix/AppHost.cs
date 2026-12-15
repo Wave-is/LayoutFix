@@ -74,6 +74,8 @@ public static class AppHost
         });
         services.AddSingleton<ILocalizationService, LocalizationService>();
         services.AddSingleton<ISettingsService>(_ => new SettingsService(settingsFilePath));
+        services.AddSingleton<IProfileSyncService, ProfileSyncService>();
+        services.AddSingleton<PerAppLayoutService>();
         services.AddSingleton<ILoggerService>(provider =>
             new FileLoggerService(
                 provider.GetRequiredService<ISettingsService>(),

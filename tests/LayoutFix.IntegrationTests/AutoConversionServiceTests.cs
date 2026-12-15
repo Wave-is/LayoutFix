@@ -1129,19 +1129,247 @@ public class AutoConversionServiceTests
         ITextTargetGuard? targetGuard = null,
         IAutoCorrectionMemory? correctionMemory = null,
         ILoggerService? logger = null,
-        ISoundService? soundService = null) => new(
+        ISoundService? soundService = null,
+        IKeyboardLayoutManager? layoutManager = null,
+        FakeMouseHook? mouseHook = null) => new(
             hook,
-            new FakeMouseHook(),
+            mouseHook ?? new FakeMouseHook(),
             settings ?? CreateSettings(),
             dictionary,
             input,
-            new FakeKeyboardLayoutManager(),
+            layoutManager ?? new FakeKeyboardLayoutManager(),
             new LayoutConverter(),
             logger ?? new NullLogger(),
             soundService ?? new NullSoundService(),
             activeWindow,
             targetGuard,
             correctionMemory);
+
+    [Theory]
+    [InlineData("hj,jn", "робот")]
+    [InlineData("[jhjij", "хорошо")]
+    [InlineData(";bpym", "жизнь")]
+    [InlineData("c]tcnm", "съесть")]
+    [InlineData("dc`", "всё")]
+    public async Task LayoutMappedPunctuation_CorrectsWordsContainingMappedPunctuation(
+        string typed,
+        string expected)
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector();
+        var activeWindow = new FakeActiveWindowProvider { LayoutCode = "en-US" };
+        var dictionary = new MappedDictionaryAnalyzer(new Dictionary<string, (string Replacement, string Layout)>(StringComparer.OrdinalIgnoreCase)
+        {
+            [typed] = (expected, "ru-RU")
+        });
+        using var service = CreateService(
+            hook,
+            input,
+            activeWindow,
+            dictionary,
+            layoutManager: new FullEnRuLayoutManager());
+
+        hook.Type(typed.Select(ch => (ch.ToString(), ch.ToString())).ToArray());
+        hook.Press("space", " ");
+        await input.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal([expected, " "], input.SentText);
+        Assert.Equal("ru-RU", activeWindow.LayoutCode);
+    }
+
+    [Fact]
+    public async Task TrailingNonTechnicalPunctuation_FallsBackToCoreCorrection()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector();
+        var activeWindow = new FakeActiveWindowProvider { LayoutCode = "en-US" };
+        var dictionary = new MappedDictionaryAnalyzer(new Dictionary<string, (string Replacement, string Layout)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ghbdtn"] = ("привет", "ru-RU")
+        });
+        using var service = CreateService(
+            hook,
+            input,
+            activeWindow,
+            dictionary,
+            layoutManager: new FullEnRuLayoutManager());
+
+        hook.Type(("g", "g"), ("h", "h"), ("b", "b"), ("d", "d"), ("t", "t"), ("n", "n"), (",", ","));
+        hook.Press("space", " ");
+        await input.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(["привет,", " "], input.SentText);
+        Assert.Equal("ru-RU", activeWindow.LayoutCode);
+    }
+
+    [Fact]
+    public async Task TechnicalTokensAndBracketedCode_DoNotTriggerCorrectionEvenWithFullLayouts()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector();
+        var activeWindow = new FakeActiveWindowProvider { LayoutCode = "en-US" };
+        var dictionary = new MappedDictionaryAnalyzer(new Dictionary<string, (string Replacement, string Layout)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["code"] = ("сщву", "ru-RU"),
+            ["ghbdtn"] = ("привет", "ru-RU"),
+            ["ytn"] = ("нет", "ru-RU")
+        });
+        using var service = CreateService(
+            hook,
+            input,
+            activeWindow,
+            dictionary,
+            layoutManager: new FullEnRuLayoutManager());
+
+        hook.Type(("f", "f"), ("o", "o"), ("o", "o"), (".", "."), ("b", "b"), ("a", "a"), ("r", "r"));
+        hook.Press("space", " ");
+
+        hook.Type(("[", "["), ("c", "c"), ("o", "o"), ("d", "d"), ("e", "e"), ("]", "]"));
+        hook.Press("space", " ");
+
+        hook.Type(("[", "["), ("g", "g"), ("h", "h"), ("b", "b"), ("d", "d"), ("t", "t"), ("n", "n"), ("]", "]"));
+        hook.Press("space", " ");
+
+        hook.Type(("y", "y"), ("t", "t"), ("n", "n"), ("[", "["));
+        hook.Press("9", "(");
+
+        await Task.Delay(250);
+
+        Assert.Equal(0, input.BackspaceCount);
+        Assert.Empty(input.SentText);
+    }
+
+    [Fact]
+    public async Task SmartCapsLock_SameLanguage_FixesInvertedCaseAndTurnsCapsOff()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector { CapsLockOn = true };
+        var activeWindow = new FakeActiveWindowProvider { LayoutCode = "en-US" };
+        var memory = new AutoCorrectionMemory();
+        var dictionary = new MappedDictionaryAnalyzer(
+            new Dictionary<string, (string Replacement, string Layout)>(StringComparer.OrdinalIgnoreCase),
+            knownWords: [("hello", "en-US")]);
+        using var service = CreateService(
+            hook,
+            input,
+            activeWindow,
+            dictionary,
+            correctionMemory: memory);
+
+        hook.Type(("h", "h"), ("e", "E"), ("l", "L"), ("l", "L"), ("o", "O"));
+        hook.Press("space", " ");
+        await input.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(6, input.BackspaceCount);
+        Assert.Equal(["Hello", " "], input.SentText);
+        Assert.Equal(1, input.CapsLockTurnOffCount);
+        Assert.False(input.CapsLockOn);
+        Assert.True(memory.TryPrepareUndo(
+            new TextSelection("Hello ", activeWindow.CaptureActiveWindow(), true),
+            out var undo));
+        Assert.Equal("hELLO ", undo.RestoredSelectionText);
+    }
+
+    [Fact]
+    public async Task SmartCapsLock_WrongLayout_FixesLayoutAndCaseAndTurnsCapsOff()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector { CapsLockOn = true };
+        var activeWindow = new FakeActiveWindowProvider { LayoutCode = "en-US" };
+        var dictionary = new MappedDictionaryAnalyzer(new Dictionary<string, (string Replacement, string Layout)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Ghbdtn"] = ("Привет", "ru-RU")
+        });
+        using var service = CreateService(
+            hook,
+            input,
+            activeWindow,
+            dictionary);
+
+        hook.Type(("g", "g"), ("h", "H"), ("b", "B"), ("d", "D"), ("t", "T"), ("n", "N"));
+        hook.Press("space", " ");
+        await input.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(["Привет", " "], input.SentText);
+        Assert.Equal("ru-RU", activeWindow.LayoutCode);
+        Assert.Equal(1, input.CapsLockTurnOffCount);
+    }
+
+    [Fact]
+    public async Task SmartCapsLock_RespectsCapsOffAndNormalMixedOrAllCaps()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector { CapsLockOn = false };
+        var activeWindow = new FakeActiveWindowProvider { LayoutCode = "en-US" };
+        var dictionary = new MappedDictionaryAnalyzer(
+            new Dictionary<string, (string Replacement, string Layout)>(StringComparer.OrdinalIgnoreCase),
+            knownWords: [("hello", "en-US"), ("iphone", "en-US"), ("ab", "en-US")]);
+        using var service = CreateService(hook, input, activeWindow, dictionary);
+
+        hook.Type(("h", "h"), ("e", "E"), ("l", "L"), ("l", "L"), ("o", "O"));
+        hook.Press("space", " ");
+
+        input.CapsLockOn = true;
+        hook.Type(("h", "H"), ("e", "E"), ("l", "L"), ("l", "L"), ("o", "O"));
+        hook.Press("space", " ");
+        hook.Type(("i", "i"), ("p", "P"), ("h", "h"), ("o", "o"), ("n", "n"), ("e", "e"));
+        hook.Press("space", " ");
+        hook.Type(("a", "a"), ("b", "B"));
+        hook.Press("space", " ");
+
+        await Task.Delay(250);
+
+        Assert.Equal(0, input.BackspaceCount);
+        Assert.Empty(input.SentText);
+        Assert.Equal(0, input.CapsLockTurnOffCount);
+    }
+
+    [Fact]
+    public async Task RecentContextLanguages_ResolvesAmbiguousTargetAndResetsOnMouseClick()
+    {
+        var hook = new FakeKeyboardHook();
+        var mouseHook = new FakeMouseHook();
+        var input = new RecordingInputInjector();
+        var activeWindow = new FakeActiveWindowProvider { LayoutCode = "uk-UA" };
+        var dictionary = new MappedDictionaryAnalyzer(
+            new Dictionary<string, (string Replacement, string Layout)>(),
+            knownWords: [("привіт", "uk-UA")],
+            ambiguousResolver: (word, layout, context) =>
+                string.Equals(word, "vfibyf", StringComparison.OrdinalIgnoreCase) &&
+                context != null &&
+                context.Contains("uk", StringComparer.OrdinalIgnoreCase)
+                    ? new LayoutCorrectionSuggestion("машина", "uk-UA", true)
+                    : default);
+        using var service = CreateService(
+            hook,
+            input,
+            activeWindow,
+            dictionary,
+            mouseHook: mouseHook);
+
+        // Known UK word seeds "uk" into context.
+        hook.Type(("п", "п"), ("р", "р"), ("и", "и"), ("в", "в"), ("і", "і"), ("т", "т"));
+        hook.Press("space", " ");
+        await Task.Delay(120);
+
+        // Switch active layout to EN, type ambiguous word -> context picks uk-UA.
+        activeWindow.LayoutCode = "en-US";
+        hook.Type(("v", "v"), ("f", "f"), ("i", "i"), ("b", "b"), ("y", "y"), ("f", "f"));
+        hook.Press("space", " ");
+        await input.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(["машина", " "], input.SentText);
+        Assert.Equal("uk-UA", activeWindow.LayoutCode);
+
+        // Mouse click resets context -> ambiguous word is skipped.
+        mouseHook.RaiseClick();
+        await Task.Delay(100);
+        input.SentText.Clear();
+        activeWindow.LayoutCode = "en-US";
+        hook.Type(("v", "v"), ("f", "f"), ("i", "i"), ("b", "b"), ("y", "y"), ("f", "f"));
+        hook.Press("space", " ");
+        await Task.Delay(200);
+        Assert.Empty(input.SentText);
+    }
 
     private sealed class BlockingModifierInputInjector : IInputInjector
     {
@@ -1251,11 +1479,8 @@ public class AutoConversionServiceTests
 
     private sealed class FakeMouseHook : IMouseHook
     {
-        public event EventHandler? MouseClicked
-        {
-            add { }
-            remove { }
-        }
+        public event EventHandler? MouseClicked;
+        public void RaiseClick() => MouseClicked?.Invoke(this, EventArgs.Empty);
         public void Start() { }
         public void Stop() { }
         public void Dispose() { }
@@ -1265,6 +1490,8 @@ public class AutoConversionServiceTests
     {
         public List<string> CommandsSent { get; } = [];
         public int BackspaceCount { get; private set; }
+        public int CapsLockTurnOffCount { get; private set; }
+        public bool CapsLockOn { get; set; }
         public List<string> SentText { get; } = [];
         public TaskCompletionSource CorrectionCompleted { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1291,6 +1518,14 @@ public class AutoConversionServiceTests
 
         public Task SelectWordLeftAsync() => Task.CompletedTask;
         public Task WaitForModifiersReleaseAsync(int timeoutMs = 2000) => Task.CompletedTask;
+        public bool IsCapsLockOn() => CapsLockOn;
+
+        public Task TurnOffCapsLockAsync()
+        {
+            CapsLockTurnOffCount++;
+            CapsLockOn = false;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class FailingReplacementInputInjector(Action? beforeFailure = null) : IInputInjector
@@ -1474,6 +1709,88 @@ public class AutoConversionServiceTests
         public void LoadAll() { }
         public IReadOnlyList<Layout> GetInstalledWindowsLayouts() => Layouts;
         public IReadOnlyList<Layout> GetLayoutOrder() => Layouts;
+    }
+
+    private sealed class FullEnRuLayoutManager : IKeyboardLayoutManager
+    {
+        private static readonly Layout English = new()
+        {
+            Code = "en-US",
+            Keys = new Dictionary<string, string>
+            {
+                ["q"] = "q", ["w"] = "w", ["e"] = "e", ["r"] = "r", ["t"] = "t", ["y"] = "y",
+                ["u"] = "u", ["i"] = "i", ["o"] = "o", ["p"] = "p", ["["] = "[", ["]"] = "]",
+                ["a"] = "a", ["s"] = "s", ["d"] = "d", ["f"] = "f", ["g"] = "g", ["h"] = "h",
+                ["j"] = "j", ["k"] = "k", ["l"] = "l", [";"] = ";", ["'"] = "'",
+                ["z"] = "z", ["x"] = "x", ["c"] = "c", ["v"] = "v", ["b"] = "b", ["n"] = "n",
+                ["m"] = "m", [","] = ",", ["."] = ".", ["`"] = "`"
+            }
+        };
+
+        private static readonly Layout Russian = new()
+        {
+            Code = "ru-RU",
+            Keys = new Dictionary<string, string>
+            {
+                ["q"] = "й", ["w"] = "ц", ["e"] = "у", ["r"] = "к", ["t"] = "е", ["y"] = "н",
+                ["u"] = "г", ["i"] = "ш", ["o"] = "щ", ["p"] = "з", ["["] = "х", ["]"] = "ъ",
+                ["a"] = "ф", ["s"] = "ы", ["d"] = "в", ["f"] = "а", ["g"] = "п", ["h"] = "р",
+                ["j"] = "о", ["k"] = "л", ["l"] = "д", [";"] = "ж", ["'"] = "э",
+                ["z"] = "я", ["x"] = "ч", ["c"] = "с", ["v"] = "м", ["b"] = "и", ["n"] = "т",
+                ["m"] = "ь", [","] = "б", ["."] = "ю", ["`"] = "ё"
+            }
+        };
+
+        private static readonly IReadOnlyList<Layout> Layouts = [English, Russian];
+        public void LoadAll() { }
+        public IReadOnlyList<Layout> GetInstalledWindowsLayouts() => Layouts;
+        public IReadOnlyList<Layout> GetLayoutOrder() => Layouts;
+    }
+
+    private sealed class MappedDictionaryAnalyzer(
+        Dictionary<string, (string Replacement, string Layout)> corrections,
+        IEnumerable<(string Word, string Layout)>? knownWords = null,
+        Func<string, string, IReadOnlyList<string>?, LayoutCorrectionSuggestion>? ambiguousResolver = null) : IDictionaryAnalyzer
+    {
+        private readonly HashSet<(string Word, string Layout)> _knownWords = knownWords == null
+            ? []
+            : knownWords
+                .Select(entry => (entry.Word.ToLowerInvariant(), entry.Layout.ToLowerInvariant()))
+                .ToHashSet();
+
+        public bool IsGibberish(string word, string currentLayout) =>
+            TryGetCorrection(word, currentLayout, out _);
+
+        public bool IsKnownWord(string word, string layoutCode) =>
+            _knownWords.Contains((word.ToLowerInvariant(), layoutCode.ToLowerInvariant()));
+
+        public bool TryGetCorrection(
+            string word,
+            string currentLayout,
+            out LayoutCorrectionSuggestion suggestion) =>
+            TryGetCorrection(word, currentLayout, null, out suggestion);
+
+        public bool TryGetCorrection(
+            string word,
+            string currentLayout,
+            IReadOnlyList<string>? recentContextLanguages,
+            out LayoutCorrectionSuggestion suggestion)
+        {
+            if (corrections.TryGetValue(word, out var entry))
+            {
+                suggestion = new LayoutCorrectionSuggestion(entry.Replacement, entry.Layout, true);
+                return true;
+            }
+
+            if (ambiguousResolver != null)
+            {
+                suggestion = ambiguousResolver(word, currentLayout, recentContextLanguages);
+                return !string.IsNullOrEmpty(suggestion.Replacement);
+            }
+
+            suggestion = default;
+            return false;
+        }
     }
 
     private sealed class FakeDictionaryAnalyzer(

@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.Channels;
 using LayoutFix.Core.Interfaces;
 using LayoutFix.Core.Models;
+using LayoutFix.Core.Services;
 
 namespace LayoutFix.Infrastructure.Services;
 
@@ -31,6 +32,7 @@ public sealed class AutoConversionService : IDisposable
         _skipUntilDelimiter = true;
     }
     private const int MinimumAutomaticLayoutWordLength = 3;
+    private const int ContextExpirationMilliseconds = 60_000;
     private const int ModifierReleaseTimeoutMilliseconds = 250;
     private const int LayoutActivationTimeoutMilliseconds = 250;
     private const int TargetInputSettleDelayMilliseconds = 35;
@@ -39,6 +41,8 @@ public sealed class AutoConversionService : IDisposable
     private readonly ISettingsService _settingsService;
     private readonly IDictionaryAnalyzer _dictionaryAnalyzer;
     private readonly IInputInjector _inputInjector;
+    private readonly IKeyboardLayoutManager _layoutManager;
+    private readonly ILayoutConverter _layoutConverter;
     private readonly ILoggerService _logger;
     private readonly ISoundService _soundService;
     private readonly IActiveWindowProvider _activeWindowProvider;
@@ -47,11 +51,14 @@ public sealed class AutoConversionService : IDisposable
     private readonly Channel<InputObservation> _inputQueue;
     private readonly Task _inputProcessor;
     private readonly List<string> _typedUnits = [];
+    private readonly List<string> _recentContextLanguages = new(2);
     private readonly CancellationTokenSource _shutdownCancellation = new();
     private readonly object _lifecycleGate = new();
 
     private ActiveWindowContext _wordWindow;
     private string _wordLayout = string.Empty;
+    private ActiveWindowContext _contextWindow;
+    private long _contextUpdatedTick;
     private long _inputGeneration;
     private long _lastProcessedGeneration;
     private volatile bool _disposed;
@@ -75,8 +82,8 @@ public sealed class AutoConversionService : IDisposable
         _settingsService = settingsService;
         _dictionaryAnalyzer = dictionaryAnalyzer;
         _inputInjector = inputInjector;
-        ArgumentNullException.ThrowIfNull(layoutManager);
-        ArgumentNullException.ThrowIfNull(layoutConverter);
+        _layoutManager = layoutManager ?? throw new ArgumentNullException(nameof(layoutManager));
+        _layoutConverter = layoutConverter ?? throw new ArgumentNullException(nameof(layoutConverter));
         _logger = logger;
         _soundService = soundService;
         _activeWindowProvider = activeWindowProvider;
@@ -140,6 +147,7 @@ public sealed class AutoConversionService : IDisposable
                     if (observation.ShouldReset || !_settingsService.Current.AutoConversionEnabled)
                     {
                         ResetWord();
+                        ResetContext();
                         continue;
                     }
 
@@ -211,7 +219,7 @@ public sealed class AutoConversionService : IDisposable
             return;
         }
 
-        if (IsWordText(observation.Text))
+        if (IsWordText(observation.Text) || IsLayoutMappedPunctuationForQueue(observation.Text))
         {
             var currentWindow = _activeWindowProvider.CaptureActiveWindow();
             if (!currentWindow.IsValid)
@@ -293,11 +301,14 @@ public sealed class AutoConversionService : IDisposable
 
         var replacement = FindUserAutocorrect(word);
         string? targetLayoutCode = null;
+        var turnOffCapsLock = false;
+        var contextLanguages = GetValidContextLanguages(window);
 
         if (replacement == null)
         {
-            var hasTrimmedCore = TryTrimEdgeJoiners(
+            var hasTrimmedCore = TryTrimEdgeJoinersOrLayoutPunctuation(
                 word,
+                currentLayout,
                 out var core,
                 out var prefix,
                 out var suffix);
@@ -308,36 +319,68 @@ public sealed class AutoConversionService : IDisposable
                 return;
             }
 
-            if (trigger.AllowsDictionaryCorrection &&
+            if (TryNormalizeInvertedCapsLockCandidate(
+                    hasTrimmedCore ? core : word,
+                    hasTrimmedCore ? prefix : string.Empty,
+                    hasTrimmedCore ? suffix : string.Empty,
+                    trigger,
+                    out var capsNormalizedCore))
+            {
+                turnOffCapsLock = true;
+                replacement = FindUserAutocorrect(capsNormalizedCore);
+                if (replacement != null)
+                {
+                    replacement = (hasTrimmedCore ? prefix : string.Empty) + replacement + (hasTrimmedCore ? suffix : string.Empty);
+                }
+                else if (CanUseDictionaryAutomaticCorrection(capsNormalizedCore) &&
+                         _dictionaryAnalyzer.TryGetCorrection(capsNormalizedCore, currentLayout, contextLanguages, out var capsSuggestion) &&
+                         capsSuggestion.IsConfidentForAutomaticCorrection)
+                {
+                    replacement = (hasTrimmedCore ? prefix : string.Empty) + capsSuggestion.Replacement + (hasTrimmedCore ? suffix : string.Empty);
+                    targetLayoutCode = capsSuggestion.TargetLayoutCode;
+                }
+                else if (_dictionaryAnalyzer.IsKnownWord(capsNormalizedCore, currentLayout) ||
+                         capsNormalizedCore.EnumerateRunes().Count(Rune.IsLetter) >= 4)
+                {
+                    replacement = (hasTrimmedCore ? prefix : string.Empty) + capsNormalizedCore + (hasTrimmedCore ? suffix : string.Empty);
+                }
+                else
+                {
+                    turnOffCapsLock = false;
+                }
+            }
+
+            if (replacement == null &&
+                trigger.AllowsDictionaryCorrection &&
                 CanUseDictionaryAutomaticCorrection(word) &&
-                _dictionaryAnalyzer.TryGetCorrection(word, currentLayout, out var suggestion) &&
+                _dictionaryAnalyzer.TryGetCorrection(word, currentLayout, contextLanguages, out var suggestion) &&
                 suggestion.IsConfidentForAutomaticCorrection)
             {
                 replacement = suggestion.Replacement;
                 targetLayoutCode = suggestion.TargetLayoutCode;
             }
-            else if (hasTrimmedCore)
+            else if (replacement == null && hasTrimmedCore)
             {
                 replacement = FindUserAutocorrect(core);
-                if (replacement == null)
+                if (replacement != null)
                 {
-                    if (!trigger.AllowsDictionaryCorrection ||
-                        !CanUseDictionaryAutomaticCorrection(core) ||
-                        !_dictionaryAnalyzer.TryGetCorrection(core, currentLayout, out suggestion) ||
-                        !suggestion.IsConfidentForAutomaticCorrection)
-                    {
-                        LogSkip("no-confident-candidate");
-                        return;
-                    }
-
-                    replacement = suggestion.Replacement;
+                    replacement = prefix + replacement + suffix;
+                }
+                else if (trigger.AllowsDictionaryCorrection &&
+                         !ContainsTechnicalPunctuation(prefix) &&
+                         !ContainsTechnicalPunctuation(suffix) &&
+                         CanUseDictionaryAutomaticCorrection(core) &&
+                         _dictionaryAnalyzer.TryGetCorrection(core, currentLayout, contextLanguages, out suggestion) &&
+                         suggestion.IsConfidentForAutomaticCorrection)
+                {
+                    replacement = prefix + suggestion.Replacement + suffix;
                     targetLayoutCode = suggestion.TargetLayoutCode;
                 }
-
-                replacement = prefix + replacement + suffix;
             }
-            else
+
+            if (replacement == null)
             {
+                RecordKnownWordContext(word, hasTrimmedCore ? core : null, currentLayout, window);
                 LogSkip("no-confident-candidate");
                 return;
             }
@@ -578,7 +621,15 @@ public sealed class AutoConversionService : IDisposable
 
         try
         {
+            if (turnOffCapsLock)
+                await _inputInjector.TurnOffCapsLockAsync();
+
             if (targetLayoutCode != null)
+                RecordContextLanguage(window, targetLayoutCode);
+            else if (turnOffCapsLock)
+                RecordContextLanguage(window, currentLayout);
+
+            if (targetLayoutCode != null || turnOffCapsLock)
             {
                 _correctionMemory?.Record(
                     word,
@@ -788,19 +839,20 @@ public sealed class AutoConversionService : IDisposable
         _settingsService.Current.UserExceptions.Any(exception =>
             string.Equals(exception, word, StringComparison.OrdinalIgnoreCase));
 
-    private static bool TryTrimEdgeJoiners(
+    private bool TryTrimEdgeJoinersOrLayoutPunctuation(
         string word,
+        string? layoutCode,
         out string core,
         out string prefix,
         out string suffix)
     {
         var elements = EnumerateTextElements(word).ToArray();
         var start = 0;
-        while (start < elements.Length && IsWordJoiner(elements[start]))
+        while (start < elements.Length && IsTrimmableEdgeElement(elements[start], layoutCode))
             start++;
 
         var end = elements.Length - 1;
-        while (end >= start && IsWordJoiner(elements[end]))
+        while (end >= start && IsTrimmableEdgeElement(elements[end], layoutCode))
             end--;
 
         if ((start == 0 && end == elements.Length - 1) || end < start)
@@ -814,6 +866,165 @@ public sealed class AutoConversionService : IDisposable
         suffix = string.Concat(elements.Skip(end + 1));
         return true;
     }
+
+    private bool IsTrimmableEdgeElement(string textElement, string? layoutCode) =>
+        IsWordJoiner(textElement) || IsLayoutMappedPunctuation(textElement, layoutCode);
+
+    private bool IsLayoutMappedPunctuationForQueue(string text)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length != 1)
+            return false;
+
+        var ch = text[0];
+        if (!char.IsPunctuation(ch) && !char.IsSymbol(ch))
+            return false;
+
+        var layoutCode = _typedUnits.Count > 0
+            ? _wordLayout
+            : _activeWindowProvider.GetActiveLayoutCode();
+        return IsLayoutMappedPunctuation(text, layoutCode);
+    }
+
+    private bool IsLayoutMappedPunctuation(string textElement, string? layoutCode)
+    {
+        if (string.IsNullOrEmpty(textElement) || textElement.Length != 1 || string.IsNullOrWhiteSpace(layoutCode))
+            return false;
+
+        var ch = textElement[0];
+        if (!char.IsPunctuation(ch) && !char.IsSymbol(ch))
+            return false;
+
+        var layouts = _layoutManager.GetLayoutOrder(layoutCode);
+        if (layouts.Count < 2)
+            return false;
+
+        var source = layouts.FirstOrDefault(layout =>
+                         string.Equals(layout.EffectiveIdentifier, layoutCode, StringComparison.OrdinalIgnoreCase)) ??
+                     layouts.FirstOrDefault(layout =>
+                         string.Equals(layout.Code, layoutCode, StringComparison.OrdinalIgnoreCase)) ??
+                     layouts.FirstOrDefault(layout =>
+                         string.Equals(LanguagePart(layout.Code), LanguagePart(layoutCode), StringComparison.OrdinalIgnoreCase));
+        if (source == null)
+            return false;
+
+        var sourceLang = LanguagePart(source.Code);
+        foreach (var target in layouts)
+        {
+            if (ReferenceEquals(target, source) ||
+                string.Equals(LanguagePart(target.Code), sourceLang, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var mapped = _layoutConverter.ConvertTo(textElement, target, source);
+            if (mapped.Length == 1 &&
+                char.IsLetter(mapped[0]) &&
+                string.Equals(_layoutConverter.ConvertTo(mapped, source, target), textElement, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryNormalizeInvertedCapsLockCandidate(
+        string candidate,
+        string prefix,
+        string suffix,
+        Trigger trigger,
+        out string normalizedTitleCase)
+    {
+        normalizedTitleCase = string.Empty;
+
+        if (!_settingsService.Current.SmartCapsLockEnabled ||
+            !trigger.AllowsDictionaryCorrection ||
+            !_inputInjector.IsCapsLockOn() ||
+            ContainsTechnicalPunctuation(prefix) ||
+            ContainsTechnicalPunctuation(suffix) ||
+            ContainsTechnicalPunctuation(candidate) ||
+            candidate.Any(char.IsDigit))
+        {
+            return false;
+        }
+
+        var letters = candidate.EnumerateRunes().Where(Rune.IsLetter).ToArray();
+        if (letters.Length < MinimumAutomaticLayoutWordLength ||
+            !Rune.IsLower(letters[0]) ||
+            !letters.Skip(1).All(Rune.IsUpper))
+        {
+            return false;
+        }
+
+        var lowered = candidate.ToLowerInvariant();
+        if (AutomaticCorrectionTokenPolicy.IsProtected(lowered))
+            return false;
+
+        normalizedTitleCase = UppercaseFirstLetter(lowered);
+        return true;
+    }
+
+    private void RecordKnownWordContext(
+        string word,
+        string? trimmedCore,
+        string currentLayout,
+        ActiveWindowContext window)
+    {
+        if (CountTextElements(word) >= MinimumAutomaticLayoutWordLength &&
+            _dictionaryAnalyzer.IsKnownWord(word, currentLayout))
+        {
+            RecordContextLanguage(window, currentLayout);
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(trimmedCore) &&
+            CountTextElements(trimmedCore) >= MinimumAutomaticLayoutWordLength &&
+            _dictionaryAnalyzer.IsKnownWord(trimmedCore, currentLayout))
+        {
+            RecordContextLanguage(window, currentLayout);
+        }
+    }
+
+    private void RecordContextLanguage(ActiveWindowContext window, string? layoutCode)
+    {
+        var language = LanguagePart(layoutCode ?? string.Empty).ToLowerInvariant();
+        if (language.Length == 0)
+            return;
+
+        var now = Environment.TickCount64;
+        if (_contextWindow != window || now - _contextUpdatedTick > ContextExpirationMilliseconds)
+            _recentContextLanguages.Clear();
+
+        _contextWindow = window;
+        _contextUpdatedTick = now;
+        if (_recentContextLanguages.Count >= 2)
+            _recentContextLanguages.RemoveAt(0);
+        _recentContextLanguages.Add(language);
+    }
+
+    private IReadOnlyList<string>? GetValidContextLanguages(ActiveWindowContext window)
+    {
+        if (_recentContextLanguages.Count == 0 ||
+            _contextWindow != window ||
+            Environment.TickCount64 - _contextUpdatedTick > ContextExpirationMilliseconds)
+        {
+            ResetContext();
+            return null;
+        }
+
+        return _recentContextLanguages.ToArray();
+    }
+
+    private void ResetContext()
+    {
+        _recentContextLanguages.Clear();
+        _contextWindow = default;
+        _contextUpdatedTick = 0;
+    }
+
+    private static bool ContainsTechnicalPunctuation(string text) =>
+        !string.IsNullOrEmpty(text) &&
+        (IsTechnicalPunctuation(text) || text.IndexOfAny(['<', '>', '~']) >= 0);
 
     private static bool IsWordJoiner(string textElement) =>
         textElement is "'" or "’" or "-";

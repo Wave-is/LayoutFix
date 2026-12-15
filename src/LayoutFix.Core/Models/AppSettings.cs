@@ -4,7 +4,7 @@ namespace LayoutFix.Core.Models;
 
 public class AppSettings
 {
-    public const int CurrentVersion = 14;
+    public const int CurrentVersion = 15;
     public static IReadOnlyList<string> DefaultAutoConversionBlacklistedProcesses { get; } =
     [
         "devenv.exe", "Code.exe", "Code - Insiders.exe", "VSCodium.exe",
@@ -77,6 +77,9 @@ public class AppSettings
     // Automatic correction modifies text while the user is typing. Keep it opt-in
     // until the current application and text target can be proven safe.
     public bool AutoConversionEnabled { get; set; } = false;
+    public bool SmartCapsLockEnabled { get; set; } = true;
+    public bool RememberLayoutPerApp { get; set; } = false;
+    public string ProfileSyncDirectory { get; set; } = string.Empty;
     public bool LoggingEnabled { get; set; } = false;
     // Empty keeps the private per-user LocalAppData destination. An explicit
     // absolute directory may point to a local drive, mapped drive, or UNC share.

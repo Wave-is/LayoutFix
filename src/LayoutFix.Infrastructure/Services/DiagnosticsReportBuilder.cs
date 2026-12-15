@@ -69,6 +69,10 @@ public static class DiagnosticsReportBuilder
             report,
             "LogDestination",
             string.IsNullOrWhiteSpace(settings.DiagnosticLogDirectory) ? "private-local" : "custom");
+        Append(
+            report,
+            "ProfileSyncConfigured",
+            string.IsNullOrWhiteSpace(settings.ProfileSyncDirectory) ? bool.FalseString : bool.TrueString);
         return report.ToString();
     }
 

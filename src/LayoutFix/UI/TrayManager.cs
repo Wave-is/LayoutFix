@@ -5,6 +5,7 @@ using System.Windows.Forms;
 using LayoutFix.Core.Interfaces;
 using LayoutFix.Core.Services;
 using LayoutFix.Infrastructure.Native;
+using LayoutFix.Infrastructure.Services;
 using LayoutFix.Services;
 
 namespace LayoutFix.UI;
@@ -19,12 +20,20 @@ public class TrayManager : IDisposable
     private readonly IAppUpdateService _updateService;
     private readonly HookRecoveryCoordinator _hookRecoveryCoordinator;
     private readonly ILocalizationService _locService;
+    private readonly IActiveWindowProvider? _activeWindowProvider;
+    private readonly PerAppLayoutService? _perAppLayoutService;
+    private readonly IProfileSyncService? _profileSyncService;
     private readonly SynchronizationContext _uiContext;
     private readonly System.Windows.Forms.Timer _layoutTimer;
     private string _lastLayout = string.Empty;
+    private string _lastExternalProcessName = string.Empty;
     private bool _lastUseFlagIcons = true;
     private bool _lastEnabled = true;
     private ToolStripMenuItem? _autoCorrectionMenuItem;
+    private ToolStripMenuItem? _activeAppMenuItem;
+    private ToolStripMenuItem? _appModeAllMenuItem;
+    private ToolStripMenuItem? _appModeManualMenuItem;
+    private ToolStripMenuItem? _appModeDisabledMenuItem;
     private ToolStripMenuItem? _hookStatusMenuItem;
     private ToolStripMenuItem? _updateMenuItem;
     private bool _updatingMenuState;
@@ -37,7 +46,10 @@ public class TrayManager : IDisposable
         ITranslatorWindowProvider translatorWindowProvider,
         IAppUpdateService updateService,
         HookRecoveryCoordinator hookRecoveryCoordinator,
-        ILocalizationService locService)
+        ILocalizationService locService,
+        IActiveWindowProvider? activeWindowProvider = null,
+        PerAppLayoutService? perAppLayoutService = null,
+        IProfileSyncService? profileSyncService = null)
     {
         _settingsService = settingsService;
         _lastUseFlagIcons = _settingsService.Current.UseFlagIcons;
@@ -48,7 +60,12 @@ public class TrayManager : IDisposable
         _updateService = updateService;
         _hookRecoveryCoordinator = hookRecoveryCoordinator;
         _locService = locService;
+        _activeWindowProvider = activeWindowProvider;
+        _perAppLayoutService = perAppLayoutService;
+        _profileSyncService = profileSyncService;
         _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+
+        RunStartupFolderSync();
 
         _notifyIcon = new NotifyIcon
         {
@@ -86,6 +103,29 @@ public class TrayManager : IDisposable
     private void LayoutTimer_Tick(object? sender, EventArgs e)
     {
         string currentLayout = GetActiveLayout();
+        string? currentProcess = null;
+        try
+        {
+            currentProcess = _activeWindowProvider?.GetActiveProcessName();
+        }
+        catch
+        {
+            currentProcess = null;
+        }
+
+        if (!AppExclusionPolicy.IsSystemOrSelfProcess(currentProcess))
+        {
+            var canonical = AppExclusionPolicy.FormatCanonicalProcessName(currentProcess);
+            if (canonical.Length > 0)
+                _lastExternalProcessName = canonical;
+
+            _perAppLayoutService?.OnPoll(
+                currentProcess,
+                currentLayout,
+                _settingsService.Current.RememberLayoutPerApp,
+                code => _activeWindowProvider?.TrySwitchToLayout(code) == true);
+        }
+
         bool currentUseFlags = _settingsService.Current.UseFlagIcons;
         bool currentEnabled = _settingsService.Current.AutoConversionEnabled;
 
@@ -366,6 +406,33 @@ public class TrayManager : IDisposable
             UpdateTrayIcon();
         };
         menu.Items.Add(_autoCorrectionMenuItem);
+
+        _appModeAllMenuItem = new ToolStripMenuItem(
+            _locService.GetString("Tray_AppModeAll", "All actions allowed"),
+            null,
+            (_, _) => SetActiveAppMode(AppExclusionMode.AllAllowed));
+        _appModeManualMenuItem = new ToolStripMenuItem(
+            _locService.GetString("Tray_AppModeManual", "Manual only (no auto-correction)"),
+            null,
+            (_, _) => SetActiveAppMode(AppExclusionMode.ManualOnly));
+        _appModeDisabledMenuItem = new ToolStripMenuItem(
+            _locService.GetString("Tray_AppModeDisabled", "Disabled in this app"),
+            null,
+            (_, _) => SetActiveAppMode(AppExclusionMode.Disabled));
+        _activeAppMenuItem = new ToolStripMenuItem(
+            _locService.GetString("Tray_ActiveApp", "Active app"))
+        {
+            Visible = false
+        };
+        _activeAppMenuItem.DropDownItems.AddRange(
+        [
+            _appModeAllMenuItem,
+            _appModeManualMenuItem,
+            _appModeDisabledMenuItem
+        ]);
+        menu.Items.Add(_activeAppMenuItem);
+        menu.Opening += (_, _) => RefreshActiveAppMenu();
+
         menu.Items.Add(
             _locService.GetString("Settings_UndoAutoCorrection", "Undo last auto-correction"),
             null,
@@ -388,6 +455,54 @@ public class TrayManager : IDisposable
     private void OpenTranslator()
     {
         _translatorWindowProvider.ShowTranslator();
+    }
+
+    private void RefreshActiveAppMenu()
+    {
+        if (_activeAppMenuItem == null ||
+            _appModeAllMenuItem == null ||
+            _appModeManualMenuItem == null ||
+            _appModeDisabledMenuItem == null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(_lastExternalProcessName))
+        {
+            _activeAppMenuItem.Visible = false;
+            return;
+        }
+
+        _activeAppMenuItem.Visible = true;
+        _activeAppMenuItem.Text = string.Format(
+            _locService.GetString("Tray_ActiveAppFormat", "Active app: {0}"),
+            _lastExternalProcessName);
+        var mode = AppExclusionPolicy.GetMode(_settingsService.Current, _lastExternalProcessName);
+        _appModeAllMenuItem.Checked = mode == AppExclusionMode.AllAllowed;
+        _appModeManualMenuItem.Checked = mode == AppExclusionMode.ManualOnly;
+        _appModeDisabledMenuItem.Checked = mode == AppExclusionMode.Disabled;
+    }
+
+    private void SetActiveAppMode(AppExclusionMode mode)
+    {
+        if (string.IsNullOrEmpty(_lastExternalProcessName))
+            return;
+
+        if (AppExclusionPolicy.SetMode(_settingsService.Current, _lastExternalProcessName, mode))
+            _settingsService.Save(_settingsService.Current);
+    }
+
+    private void RunStartupFolderSync()
+    {
+        if (_profileSyncService == null ||
+            string.IsNullOrWhiteSpace(_settingsService.Current.ProfileSyncDirectory))
+        {
+            return;
+        }
+
+        var syncResult = _profileSyncService.TrySyncWithFolder(_settingsService.Current);
+        if (syncResult.Succeeded && syncResult.SettingsChanged)
+            _settingsService.Save(_settingsService.Current);
     }
 
     public void Dispose()

@@ -70,13 +70,15 @@ public class DiagnosticsReportBuilderTests
             AutoConversionBlacklistedProcesses = [secret],
             UserExceptions = [secret],
             UserAutocorrect = new Dictionary<string, string> { [secret] = secret },
-            OfflineModelType = secret
+            OfflineModelType = secret,
+            ProfileSyncDirectory = $@"C:\Users\Someone\{secret}"
         };
 
         var report = DiagnosticsReportBuilder.Build(settings, "1.0.12");
 
         Assert.DoesNotContain(secret, report, StringComparison.Ordinal);
         Assert.DoesNotContain("C:\\Users", report, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ProfileSyncConfigured=True", report);
         Assert.Contains("GlobalProcessExclusions=1", report);
         Assert.Contains("AutoCorrectionProcessExclusions=1", report);
         Assert.Contains("UserWordExceptions=1", report);

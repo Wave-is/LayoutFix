@@ -27,6 +27,7 @@ public class SettingsForm : Form
     private readonly ITranslationHistoryService _translationHistoryService;
     private readonly ITranslationCredentialStore _translationCredentials;
     private readonly IAppUpdateService? _updateService;
+    private readonly IProfileSyncService _profileSyncService;
     private readonly LayoutFix.Services.SettingsPersistenceCoordinator _persistenceCoordinator;
     private readonly CancellationTokenSource _lifetimeCancellation = new();
     private AppSettings _currentSettings;
@@ -61,7 +62,8 @@ public class SettingsForm : Form
         ModelDownloadService modelDownloadService,
         ITranslationHistoryService translationHistoryService,
         ITranslationCredentialStore translationCredentials,
-        IAppUpdateService? updateService = null)
+        IAppUpdateService? updateService = null,
+        IProfileSyncService? profileSyncService = null)
     {
         _settingsService = settingsService;
         _locService = locService;
@@ -70,6 +72,7 @@ public class SettingsForm : Form
         _translationHistoryService = translationHistoryService;
         _translationCredentials = translationCredentials;
         _updateService = updateService;
+        _profileSyncService = profileSyncService ?? new ProfileSyncService();
         _currentSettings = _settingsService.Current;
         _persistenceCoordinator = new LayoutFix.Services.SettingsPersistenceCoordinator(
             _settingsService,
@@ -434,6 +437,11 @@ public class SettingsForm : Form
             _currentSettings.AutoConversionEnabled,
             v => { _currentSettings.AutoConversionEnabled = v; SaveSettings(); },
             "General.AutoCorrection"));
+        AddStackRow(stack, CreateToggleSetting(
+            _locService.GetString("Settings_SmartCapsLock", "Fix accidental Caps Lock (hELLO → Hello)"),
+            _currentSettings.SmartCapsLockEnabled,
+            v => { _currentSettings.SmartCapsLockEnabled = v; SaveSettings(); },
+            "General.SmartCapsLock"));
         AddStackRow(stack, CreateToggleSetting(
             _locService.GetString("Settings_AutoStart", "Start with Windows"),
             _currentSettings.AutoStart,
@@ -827,6 +835,19 @@ public class SettingsForm : Form
             },
             "Languages.UseWindowsLayouts");
         AddStackRow(stack, useWindowsLayouts, 8);
+
+        var rememberLayoutPerApp = CreateToggleSetting(
+            _locService.GetString(
+                "Settings_RememberLayoutPerApp",
+                "Remember keyboard layout per application"),
+            _currentSettings.RememberLayoutPerApp,
+            value =>
+            {
+                _currentSettings.RememberLayoutPerApp = value;
+                SaveSettings();
+            },
+            "Languages.RememberLayoutPerApp");
+        AddStackRow(stack, rememberLayoutPerApp, 8);
 
         foreach (InputLanguage lang in InputLanguage.InstalledInputLanguages)
         {
@@ -1614,6 +1635,15 @@ public class SettingsForm : Form
         };
 
         RefreshAutocorrectList();
+        void RefreshExceptionsList()
+        {
+            _lstUserExceptions.BeginUpdate();
+            _lstUserExceptions.Items.Clear();
+            foreach (var w in _currentSettings.UserExceptions)
+                _lstUserExceptions.Items.Add(w);
+            _lstUserExceptions.EndUpdate();
+        }
+
         autocorrectPanel.Controls.Add(_lstUserAutocorrect);
         autocorrectPanel.Controls.Add(removeReplacement);
         autocorrectPanel.Controls.Add(autocorrectAddPanel);
@@ -1621,9 +1651,256 @@ public class SettingsForm : Form
 
         columns.Controls.Add(exceptionsGroup, 0, 0);
         columns.Controls.Add(autocorrectGroup, 1, 0);
+        var syncPanel = CreateDictionarySyncPanel(() =>
+        {
+            RefreshExceptionsList();
+            RefreshAutocorrectList();
+        });
         pnl.Controls.Add(columns);
+        pnl.Controls.Add(syncPanel);
         pnl.Controls.Add(lblTitle);
         _tabDict.Controls.Add(pnl);
+    }
+
+    private CardPanel CreateDictionarySyncPanel(Action refreshDictionaryLists)
+    {
+        var card = new CardPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 114,
+            Margin = new Padding(0, 10, 0, 0),
+            Padding = new Padding(12, 8, 12, 8),
+            AccessibleName = "Dictionary.ProfileSync"
+        };
+
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty,
+            BackColor = Color.Transparent
+        };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+
+        var headerRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 4,
+            RowCount = 1,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty,
+            BackColor = Color.Transparent
+        };
+        headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        headerRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+        var lblSyncTitle = new Label
+        {
+            Text = _locService.GetString("Settings_ProfileSyncTitle", "Profile & dictionary sync"),
+            ForeColor = _textColor,
+            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 0, 10, 0),
+            BackColor = Color.Transparent
+        };
+        var lblSyncStatus = new Label
+        {
+            ForeColor = Color.Gray,
+            Font = new Font("Segoe UI", 9F),
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
+            BackColor = Color.Transparent,
+            AccessibleName = "Dictionary.ProfileSync.Status"
+        };
+
+        Button MakeSyncButton(string text, string accessibleName, bool primary = true)
+        {
+            var button = new Button
+            {
+                Text = text,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowOnly,
+                MinimumSize = new Size(88, 30),
+                Height = 30,
+                Margin = new Padding(6, 4, 0, 4),
+                Padding = new Padding(8, 0, 8, 0),
+                BackColor = primary ? _accentColor : _sidebarColor,
+                ForeColor = primary ? Color.White : _textColor,
+                FlatStyle = FlatStyle.Flat,
+                Anchor = AnchorStyles.Right,
+                AccessibleName = accessibleName
+            };
+            button.FlatAppearance.BorderSize = 0;
+            return button;
+        }
+
+        var btnExport = MakeSyncButton(
+            _locService.GetString("Settings_ExportProfile", "Export..."),
+            "Dictionary.ProfileSync.Export",
+            primary: false);
+        var btnImport = MakeSyncButton(
+            _locService.GetString("Settings_ImportProfile", "Import..."),
+            "Dictionary.ProfileSync.Import",
+            primary: false);
+
+        headerRow.Controls.Add(lblSyncTitle, 0, 0);
+        headerRow.Controls.Add(lblSyncStatus, 1, 0);
+        headerRow.Controls.Add(btnExport, 2, 0);
+        headerRow.Controls.Add(btnImport, 3, 0);
+
+        var folderRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 4,
+            RowCount = 1,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty,
+            BackColor = Color.Transparent
+        };
+        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        folderRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+        var txtSyncFolder = new TextBox
+        {
+            Text = _currentSettings.ProfileSyncDirectory,
+            PlaceholderText = _locService.GetString(
+                "Settings_ProfileSyncFolderPlaceholder",
+                "Sync folder (OneDrive, Google Drive, or network folder)"),
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 6, 6, 6),
+            BackColor = _sidebarColor,
+            ForeColor = _textColor,
+            BorderStyle = BorderStyle.FixedSingle,
+            AccessibleName = "Dictionary.ProfileSync.Folder"
+        };
+        var btnBrowseSync = MakeSyncButton(
+            _locService.GetString("Settings_Browse", "Browse..."),
+            "Dictionary.ProfileSync.Browse",
+            primary: false);
+        var btnSyncNow = MakeSyncButton(
+            _locService.GetString("Settings_SyncNow", "Sync now"),
+            "Dictionary.ProfileSync.SyncNow");
+        var btnClearSync = MakeSyncButton(
+            _locService.GetString("Settings_Clear", "Clear"),
+            "Dictionary.ProfileSync.Clear",
+            primary: false);
+
+        void RunFolderSync(string directory)
+        {
+            _currentSettings.ProfileSyncDirectory = directory.Trim();
+            var result = _profileSyncService.TrySyncWithFolder(_currentSettings, forceMerge: true);
+            if (!result.Succeeded)
+            {
+                lblSyncStatus.Text = _locService.GetString(
+                    "Settings_ProfileSyncError",
+                    "Sync folder unavailable.");
+                SaveSettings();
+                return;
+            }
+
+            if (result.SettingsChanged)
+                refreshDictionaryLists();
+            SaveSettings();
+            lblSyncStatus.Text = _locService.GetString(
+                "Settings_ProfileSyncSuccess",
+                "Synced successfully.");
+        }
+
+        btnBrowseSync.Click += (_, _) =>
+        {
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = _locService.GetString(
+                    "Settings_ProfileSyncBrowseTitle",
+                    "Select a folder for LayoutFix profile & dictionary sync"),
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = true
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            txtSyncFolder.Text = dialog.SelectedPath;
+            RunFolderSync(dialog.SelectedPath);
+        };
+        btnSyncNow.Click += (_, _) => RunFolderSync(txtSyncFolder.Text);
+        btnClearSync.Click += (_, _) =>
+        {
+            txtSyncFolder.Clear();
+            _currentSettings.ProfileSyncDirectory = string.Empty;
+            lblSyncStatus.Text = _locService.GetString(
+                "Settings_ProfileSyncCleared",
+                "Folder sync disabled.");
+            SaveSettings();
+        };
+
+        btnExport.Click += (_, _) =>
+        {
+            using var dialog = new System.Windows.Forms.SaveFileDialog
+            {
+                Filter = "JSON files (*.json)|*.json",
+                FileName = ProfileSyncService.SyncFileName,
+                Title = _locService.GetString("Settings_ExportProfileTitle", "Export LayoutFix profile")
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            try
+            {
+                _profileSyncService.ExportToFile(dialog.FileName, _currentSettings);
+                lblSyncStatus.Text = _locService.GetString("Settings_ExportSuccess", "Profile exported.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError("Failed to export LayoutFix profile", ex);
+                lblSyncStatus.Text = _locService.GetString("Settings_ProfileSyncError", "Sync folder unavailable.");
+            }
+        };
+
+        btnImport.Click += (_, _) =>
+        {
+            using var dialog = new System.Windows.Forms.OpenFileDialog
+            {
+                Filter = "JSON files (*.json)|*.json",
+                Title = _locService.GetString("Settings_ImportProfileTitle", "Import LayoutFix profile")
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            try
+            {
+                _profileSyncService.ImportFromFile(dialog.FileName, _currentSettings, mergeCollections: true);
+                refreshDictionaryLists();
+                SaveSettings();
+                lblSyncStatus.Text = _locService.GetString("Settings_ImportSuccess", "Profile imported.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError("Failed to import LayoutFix profile", ex);
+                lblSyncStatus.Text = _locService.GetString("Settings_ProfileSyncError", "Sync folder unavailable.");
+            }
+        };
+
+        folderRow.Controls.Add(txtSyncFolder, 0, 0);
+        folderRow.Controls.Add(btnBrowseSync, 1, 0);
+        folderRow.Controls.Add(btnSyncNow, 2, 0);
+        folderRow.Controls.Add(btnClearSync, 3, 0);
+
+        root.Controls.Add(headerRow, 0, 0);
+        root.Controls.Add(folderRow, 0, 1);
+        card.Controls.Add(root);
+        return card;
     }
 
     private void BuildTranslateTab()

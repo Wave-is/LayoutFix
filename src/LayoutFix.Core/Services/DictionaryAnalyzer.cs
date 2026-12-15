@@ -204,9 +204,29 @@ public class DictionaryAnalyzer : IDictionaryAnalyzer
     public bool IsGibberish(string word, string currentLayout) =>
         TryGetCorrection(word, currentLayout, out _);
 
+    public bool IsKnownWord(string word, string layoutCode)
+    {
+        if (string.IsNullOrWhiteSpace(word) || string.IsNullOrWhiteSpace(layoutCode))
+            return false;
+
+        var language = LanguagePart(layoutCode);
+        if (string.IsNullOrEmpty(language))
+            return false;
+
+        var dictionary = GetDictionary(language);
+        return dictionary.IsAvailable && dictionary.Words.Contains(word.ToLowerInvariant());
+    }
+
     public bool TryGetCorrection(
         string word,
         string currentLayout,
+        out LayoutCorrectionSuggestion suggestion) =>
+        TryGetCorrection(word, currentLayout, null, out suggestion);
+
+    public bool TryGetCorrection(
+        string word,
+        string currentLayout,
+        IReadOnlyList<string>? recentContextLanguages,
         out LayoutCorrectionSuggestion suggestion)
     {
         suggestion = default;
@@ -265,7 +285,7 @@ public class DictionaryAnalyzer : IDictionaryAnalyzer
             }
         }
 
-        if (!TryResolveCandidate(candidates, out suggestion)) return false;
+        if (!TryResolveCandidate(candidates, recentContextLanguages, out suggestion)) return false;
         if (suggestion.IsConfidentForAutomaticCorrection &&
             AutomaticCorrectionTokenPolicy.IsProtected(lower))
         {
@@ -316,6 +336,7 @@ public class DictionaryAnalyzer : IDictionaryAnalyzer
 
     private static bool TryResolveCandidate(
         IReadOnlyList<CandidateEvidence> candidates,
+        IReadOnlyList<string>? recentContextLanguages,
         out LayoutCorrectionSuggestion suggestion)
     {
         suggestion = default;
@@ -330,28 +351,73 @@ public class DictionaryAnalyzer : IDictionaryAnalyzer
         // Shared Cyrillic characters produce the same visible correction for
         // several installed layouts. Select a target layout only when numeric
         // dictionary evidence, normalized by corpus size, has a strong margin.
-        // Different replacements or rank-only dictionaries remain ambiguous.
+        // Different replacements or rank-only dictionaries remain ambiguous unless
+        // recent in-memory context cleanly selects one installed language.
         var replacement = candidates[0].Suggestion.Replacement;
-        if (candidates.Any(candidate =>
+        var allSameReplacement = candidates.All(candidate =>
+            string.Equals(
+                candidate.Suggestion.Replacement,
+                replacement,
+                StringComparison.OrdinalIgnoreCase));
+        if (allSameReplacement && candidates.All(candidate => candidate.RelativeFrequency > 0))
+        {
+            var ordered = candidates
+                .OrderByDescending(candidate => candidate.RelativeFrequency)
+                .ToArray();
+            if (ordered[0].RelativeFrequency >=
+                ordered[1].RelativeFrequency * MinimumRelativeFrequencyMargin)
+            {
+                suggestion = ordered[0].Suggestion;
+                return true;
+            }
+        }
+
+        return TrySelectByRecentContext(
+            candidates,
+            allSameReplacement,
+            recentContextLanguages,
+            out suggestion);
+    }
+
+    private static bool TrySelectByRecentContext(
+        IReadOnlyList<CandidateEvidence> candidates,
+        bool allSameReplacement,
+        IReadOnlyList<string>? recentContextLanguages,
+        out LayoutCorrectionSuggestion suggestion)
+    {
+        suggestion = default;
+        if (recentContextLanguages is null || recentContextLanguages.Count == 0)
+            return false;
+
+        var latestLanguage = LanguagePart(recentContextLanguages[^1]);
+        if (string.IsNullOrEmpty(latestLanguage))
+            return false;
+
+        if (!allSameReplacement)
+        {
+            if (recentContextLanguages.Count < 2 ||
                 !string.Equals(
-                    candidate.Suggestion.Replacement,
-                    replacement,
-                    StringComparison.OrdinalIgnoreCase)) ||
-            candidates.Any(candidate => candidate.RelativeFrequency <= 0))
-        {
-            return false;
+                    LanguagePart(recentContextLanguages[^2]),
+                    latestLanguage,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
         }
 
-        var ordered = candidates
-            .OrderByDescending(candidate => candidate.RelativeFrequency)
+        var matches = candidates
+            .Where(candidate => string.Equals(
+                LanguagePart(candidate.Suggestion.TargetLayoutCode),
+                latestLanguage,
+                StringComparison.OrdinalIgnoreCase))
             .ToArray();
-        if (ordered[0].RelativeFrequency <
-            ordered[1].RelativeFrequency * MinimumRelativeFrequencyMargin)
-        {
+        if (matches.Length != 1)
             return false;
-        }
 
-        suggestion = ordered[0].Suggestion;
+        if (!allSameReplacement && !matches[0].Suggestion.IsConfidentForAutomaticCorrection)
+            return false;
+
+        suggestion = matches[0].Suggestion;
         return true;
     }
 

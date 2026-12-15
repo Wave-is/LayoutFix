@@ -62,6 +62,18 @@ public class LocalizationServiceTests
         Assert.NotEqual("missing", service.GetString("Translator_TranslatingOnline", "missing"));
         Assert.NotEqual("missing", service.GetString("Translator_TranslatingOffline", "missing"));
         Assert.NotEqual("missing", service.GetString("Translator_ErrorPrefix", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_SmartCapsLock", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_RememberLayoutPerApp", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_ProfileSyncTitle", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_ProfileSyncFolderPlaceholder", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_SyncNow", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_Clear", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_ExportProfile", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_ImportProfile", "missing"));
+        Assert.NotEqual("missing", service.GetString("Tray_ActiveAppFormat", "missing"));
+        Assert.NotEqual("missing", service.GetString("Tray_AppModeAll", "missing"));
+        Assert.NotEqual("missing", service.GetString("Tray_AppModeManual", "missing"));
+        Assert.NotEqual("missing", service.GetString("Tray_AppModeDisabled", "missing"));
     }
 
     [Fact]

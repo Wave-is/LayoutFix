@@ -2,7 +2,7 @@ using System.Collections.Frozen;
 
 namespace LayoutFix.Core.Services;
 
-internal static class AutomaticCorrectionTokenPolicy
+public static class AutomaticCorrectionTokenPolicy
 {
     private static readonly string[] ResourceNames =
     [
@@ -12,7 +12,7 @@ internal static class AutomaticCorrectionTokenPolicy
 
     private static readonly FrozenSet<string> ProtectedTokens = Load();
 
-    internal static bool IsProtected(string token) =>
+    public static bool IsProtected(string token) =>
         ProtectedTokens.Contains(token);
 
     private static FrozenSet<string> Load()

@@ -8,6 +8,7 @@ using LayoutFix.Core.Models;
 namespace LayoutFix.Infrastructure.Services;
 
 [JsonSerializable(typeof(AppSettings))]
+[JsonSerializable(typeof(ProfileSyncPayload))]
 internal partial class AppSettingsContext : JsonSerializerContext
 {
 }
@@ -259,6 +260,7 @@ public class SettingsService : ISettingsService
         settings.UserAutocorrect ??= defaults.UserAutocorrect;
         settings.DisabledLanguages ??= defaults.DisabledLanguages;
         settings.DiagnosticLogDirectory ??= defaults.DiagnosticLogDirectory;
+        settings.ProfileSyncDirectory ??= defaults.ProfileSyncDirectory;
 
         if (settings.Version < 5)
         {

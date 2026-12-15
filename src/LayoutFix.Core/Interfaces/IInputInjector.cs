@@ -20,4 +20,6 @@ public interface IInputInjector
     Task SendTextAsync(string text);
     Task SelectWordLeftAsync();
     Task WaitForModifiersReleaseAsync(int timeoutMs = 2000);
+    bool IsCapsLockOn() => false;
+    Task TurnOffCapsLockAsync() => Task.CompletedTask;
 }

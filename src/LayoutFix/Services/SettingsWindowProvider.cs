@@ -12,7 +12,8 @@ public sealed class SettingsWindowProvider(
     ModelDownloadService modelDownloadService,
     ITranslationHistoryService translationHistoryService,
     ITranslationCredentialStore translationCredentials,
-    IAppUpdateService updateService)
+    IAppUpdateService updateService,
+    IProfileSyncService? profileSyncService = null)
 {
     private SettingsForm? _form;
 
@@ -28,7 +29,8 @@ public sealed class SettingsWindowProvider(
                 modelDownloadService,
                 translationHistoryService,
                 translationCredentials,
-                updateService);
+                updateService,
+                profileSyncService);
             _form.FormClosed += (_, _) => _form = null;
         }
 

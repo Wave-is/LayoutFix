@@ -16,22 +16,26 @@ public class InputInjector : IInputInjector
     private const int ShortTextUnitLimit = 128;
     private readonly Func<Win32.INPUT[], uint> _inputSender;
     private readonly Func<int, bool> _isKeyPressed;
+    private readonly Func<int, bool> _isKeyToggled;
 
     public InputInjector()
         : this(inputs => Win32.SendInput(
             (uint)inputs.Length,
             inputs,
             Marshal.SizeOf<Win32.INPUT>()),
-            virtualKey => (Win32.GetAsyncKeyState(virtualKey) & 0x8000) != 0)
+            virtualKey => (Win32.GetAsyncKeyState(virtualKey) & 0x8000) != 0,
+            virtualKey => (Win32.GetKeyState(virtualKey) & 0x0001) != 0)
     {
     }
 
     internal InputInjector(
         Func<Win32.INPUT[], uint> inputSender,
-        Func<int, bool>? isKeyPressed = null)
+        Func<int, bool>? isKeyPressed = null,
+        Func<int, bool>? isKeyToggled = null)
     {
         _inputSender = inputSender ?? throw new ArgumentNullException(nameof(inputSender));
         _isKeyPressed = isKeyPressed ?? (_ => false);
+        _isKeyToggled = isKeyToggled ?? (virtualKey => (Win32.GetKeyState(virtualKey) & 0x0001) != 0);
     }
 
     public async Task SendKeyCombinationAsync(bool ctrl, bool alt, bool shift, string key)
@@ -256,6 +260,27 @@ public class InputInjector : IInputInjector
     public async Task SelectWordLeftAsync()
     {
         await SendKeyCombinationAsync(true, false, true, "left");
+    }
+
+    public bool IsCapsLockOn() => _isKeyToggled(Win32.VK_CAPITAL);
+
+    public async Task TurnOffCapsLockAsync()
+    {
+        if (!IsCapsLockOn())
+            return;
+
+        var batch = CreateModifierSafeBatch(
+        [
+            CreateKeyboardInput(Win32.VK_CAPITAL, false),
+            CreateKeyboardInput(Win32.VK_CAPITAL, true)
+        ]);
+        SendInputs(
+            batch.Inputs,
+            InputInjectionOperation.KeyCombination,
+            requestedUnitCount: 1,
+            affectedUnitCount: sent => sent > batch.PayloadStartIndex ? 1 : 0,
+            batch.PhysicalModifiersToRestore);
+        await Task.Delay(ShortTextSettleDelayMilliseconds);
     }
 
     private Win32.INPUT CreateKeyboardInput(ushort vk, bool isKeyUp)

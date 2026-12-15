@@ -240,6 +240,30 @@ public class DictionaryAnalyzerTests : IDisposable
     }
 
     [Fact]
+    public void TryGetCorrection_WithRecentContextLanguage_ResolvesSharedTargetTie()
+    {
+        File.WriteAllLines(Path.Combine(_dictionaryDirectory, "uk.txt"), ["машина"]);
+        var analyzer = DictionaryAnalyzer.CreateForDirectory(
+            new AmbiguousLayoutConverter(),
+            new PopulatedThreeLayoutManager(),
+            new FakeSettingsService(),
+            _dictionaryDirectory);
+
+        Assert.False(analyzer.TryGetCorrection("vfibyf", "en-US", out _));
+
+        Assert.True(analyzer.TryGetCorrection("vfibyf", "en-US", ["uk"], out var ukSuggestion));
+        Assert.Equal("машина", ukSuggestion.Replacement);
+        Assert.Equal("uk-UA", ukSuggestion.TargetLayoutCode);
+
+        Assert.True(analyzer.TryGetCorrection("vfibyf", "en-US", ["ru"], out var ruSuggestion));
+        Assert.Equal("машина", ruSuggestion.Replacement);
+        Assert.Equal("ru-RU", ruSuggestion.TargetLayoutCode);
+
+        Assert.True(analyzer.IsKnownWord("hello", "en-US"));
+        Assert.False(analyzer.IsKnownWord("vfibyf", "en-US"));
+    }
+
+    [Fact]
     public void IsGibberish_WhenWordIsInUserExceptions_ReturnsFalse()
     {
         var fakeSettings = new FakeSettingsService();
@@ -786,6 +810,27 @@ public class DictionaryAnalyzerTests : IDisposable
         private static readonly IReadOnlyList<Layout> Layouts =
         [
             new() { Code = "en-US" },
+            new() { Code = "ru-RU" },
+            new() { Code = "uk-UA" }
+        ];
+
+        public void LoadAll() { }
+        public IReadOnlyList<Layout> GetInstalledWindowsLayouts() => Layouts;
+        public IReadOnlyList<Layout> GetLayoutOrder() => Layouts;
+    }
+
+    private sealed class PopulatedThreeLayoutManager : IKeyboardLayoutManager
+    {
+        private static readonly IReadOnlyList<Layout> Layouts =
+        [
+            new()
+            {
+                Code = "en-US",
+                Keys = new Dictionary<string, string>
+                {
+                    ["v"] = "v", ["f"] = "f", ["i"] = "i", ["b"] = "b", ["y"] = "y"
+                }
+            },
             new() { Code = "ru-RU" },
             new() { Code = "uk-UA" }
         ];
