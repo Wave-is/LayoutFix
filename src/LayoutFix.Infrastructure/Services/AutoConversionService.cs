@@ -185,6 +185,7 @@ public sealed class AutoConversionService : IDisposable
                 _logger.LogInfo("AutoDiagnostic: Phase=word-boundary; Reason=command-key; Action=reset.");
             _skipUntilDelimiter = false;
             ResetWord();
+            ResetContext();
             return;
         }
         if (_skipUntilDelimiter)
@@ -296,6 +297,7 @@ public sealed class AutoConversionService : IDisposable
         if (word.Length < 2 || string.IsNullOrWhiteSpace(currentLayout) ||
             IsLanguageDisabled(currentLayout) || IsAutoConversionBlacklisted())
         {
+            RecordContextLanguage(window, null);
             return;
         }
 
@@ -315,6 +317,7 @@ public sealed class AutoConversionService : IDisposable
             if (IsUserException(word) ||
                 (hasTrimmedCore && IsUserException(core)))
             {
+                RecordContextLanguage(window, null);
                 LogSkip("user-exception");
                 return;
             }
@@ -628,6 +631,8 @@ public sealed class AutoConversionService : IDisposable
                 RecordContextLanguage(window, targetLayoutCode);
             else if (turnOffCapsLock)
                 RecordContextLanguage(window, currentLayout);
+            else
+                RecordContextLanguage(window, null);
 
             if (targetLayoutCode != null || turnOffCapsLock)
             {
@@ -982,18 +987,24 @@ public sealed class AutoConversionService : IDisposable
             _dictionaryAnalyzer.IsKnownWord(trimmedCore, currentLayout))
         {
             RecordContextLanguage(window, currentLayout);
+            return;
         }
+
+        RecordContextLanguage(window, null);
     }
 
     private void RecordContextLanguage(ActiveWindowContext window, string? layoutCode)
     {
-        var language = LanguagePart(layoutCode ?? string.Empty).ToLowerInvariant();
-        if (language.Length == 0)
+        if (!window.IsValid)
             return;
 
+        var language = LanguagePart(layoutCode ?? string.Empty).ToLowerInvariant();
         var now = Environment.TickCount64;
         if (_contextWindow != window || now - _contextUpdatedTick > ContextExpirationMilliseconds)
             _recentContextLanguages.Clear();
+
+        if (language.Length == 0 && _recentContextLanguages.Count == 0)
+            return;
 
         _contextWindow = window;
         _contextUpdatedTick = now;

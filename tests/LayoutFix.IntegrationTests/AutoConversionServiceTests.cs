@@ -1337,7 +1337,8 @@ public class AutoConversionServiceTests
             ambiguousResolver: (word, layout, context) =>
                 string.Equals(word, "vfibyf", StringComparison.OrdinalIgnoreCase) &&
                 context != null &&
-                context.Contains("uk", StringComparer.OrdinalIgnoreCase)
+                context.Count > 0 &&
+                string.Equals(context[^1], "uk", StringComparison.OrdinalIgnoreCase)
                     ? new LayoutCorrectionSuggestion("машина", "uk-UA", true)
                     : default);
         using var service = CreateService(
@@ -1368,6 +1369,42 @@ public class AutoConversionServiceTests
         hook.Type(("v", "v"), ("f", "f"), ("i", "i"), ("b", "b"), ("y", "y"), ("f", "f"));
         hook.Press("space", " ");
         await Task.Delay(200);
+        Assert.Empty(input.SentText);
+    }
+
+    [Fact]
+    public async Task RecentContextLanguages_AgesOutOnInterveningUnknownWords()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector();
+        var activeWindow = new FakeActiveWindowProvider { LayoutCode = "uk-UA" };
+        var dictionary = new MappedDictionaryAnalyzer(
+            new Dictionary<string, (string Replacement, string Layout)>(),
+            knownWords: [("привіт", "uk-UA")],
+            ambiguousResolver: (word, layout, context) =>
+                string.Equals(word, "vfibyf", StringComparison.OrdinalIgnoreCase) &&
+                context != null &&
+                context.Count > 0 &&
+                string.Equals(context[^1], "uk", StringComparison.OrdinalIgnoreCase)
+                    ? new LayoutCorrectionSuggestion("машина", "uk-UA", true)
+                    : default);
+        using var service = CreateService(hook, input, activeWindow, dictionary);
+
+        // Known UK word seeds "uk" into context.
+        hook.Type(("п", "п"), ("р", "р"), ("и", "и"), ("в", "в"), ("і", "і"), ("т", "т"));
+        hook.Press("space", " ");
+        await Task.Delay(120);
+
+        // Switch to EN and type an intervening non-dictionary token -> ages out stale UK context.
+        activeWindow.LayoutCode = "en-US";
+        hook.Type(("t", "t"), ("l", "l"), ("s", "s"));
+        hook.Press("space", " ");
+        await Task.Delay(120);
+
+        hook.Type(("v", "v"), ("f", "f"), ("i", "i"), ("b", "b"), ("y", "y"), ("f", "f"));
+        hook.Press("space", " ");
+        await Task.Delay(200);
+
         Assert.Empty(input.SentText);
     }
 
