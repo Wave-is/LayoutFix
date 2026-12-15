@@ -109,6 +109,9 @@ public sealed class ProfileSyncService : IProfileSyncService
         UserAutocorrect = new Dictionary<string, string>(
             settings.UserAutocorrect ?? new Dictionary<string, string>(),
             StringComparer.OrdinalIgnoreCase),
+        TranslationGlossary = new Dictionary<string, string>(
+            settings.TranslationGlossary ?? new Dictionary<string, string>(),
+            StringComparer.OrdinalIgnoreCase),
         HotkeyConfigs = (settings.HotkeyConfigs ?? [])
             .Select(config => new HotkeyConfig
             {
@@ -139,6 +142,7 @@ public sealed class ProfileSyncService : IProfileSyncService
 
         payload.UserExceptions ??= [];
         payload.UserAutocorrect ??= new();
+        payload.TranslationGlossary ??= new();
         payload.HotkeyConfigs ??= [];
         payload.BlacklistedProcesses ??= [];
         payload.AutoConversionBlacklistedProcesses ??= [];
@@ -187,6 +191,11 @@ public sealed class ProfileSyncService : IProfileSyncService
         changed |= MergeDictionary(
             target.UserAutocorrect,
             payload.UserAutocorrect,
+            mergeCollections);
+
+        changed |= MergeDictionary(
+            target.TranslationGlossary,
+            payload.TranslationGlossary,
             mergeCollections);
 
         if (payload.HotkeyConfigs.Count > 0 && !mergeCollections)
@@ -383,6 +392,7 @@ public sealed class ProfileSyncService : IProfileSyncService
         SetEquals(left.DisabledLanguages, right.DisabledLanguages) &&
         left.LayoutOrder.SequenceEqual(right.LayoutOrder, StringComparer.OrdinalIgnoreCase) &&
         DictionariesEqual(left.UserAutocorrect, right.UserAutocorrect) &&
+        DictionariesEqual(left.TranslationGlossary, right.TranslationGlossary) &&
         HotkeyListsEqual(left.HotkeyConfigs, right.HotkeyConfigs);
 
     private static bool SetEquals(IEnumerable<string> left, IEnumerable<string> right) =>

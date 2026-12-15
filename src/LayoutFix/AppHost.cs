@@ -47,7 +47,10 @@ public static class AppHost
         
         // Infrastructure
         services.AddSingleton<ITranslationCredentialStore, WindowsTranslationCredentialStore>();
-        services.AddSingleton<ITranslationService, TranslationService>();
+        services.AddSingleton<ITranslationService>(provider =>
+            new TranslationService(
+                provider.GetRequiredService<ITranslationCredentialStore>(),
+                provider.GetRequiredService<ISettingsService>()));
         services.AddSingleton<IOfflineTranslationService, LayoutFix.Services.OfflineTranslationWorkerClient>();
         services.AddSingleton<ITranslationHistoryService>(provider =>
             new TranslationHistoryService(
@@ -106,6 +109,7 @@ public static class AppHost
             provider.GetRequiredService<DictionaryAnalyzer>());
         services.AddSingleton<IPopupService, LayoutFix.Services.PopupService>();
         services.AddSingleton<ITranslatorWindowProvider, LayoutFix.Services.TranslatorWindowProvider>();
+        services.AddSingleton<IQuickActionPaletteProvider, LayoutFix.Services.QuickActionPaletteProvider>();
         services.AddSingleton<LayoutFix.Services.SettingsWindowProvider>();
         if (injectedMouseHookStartFailures > 0)
         {
@@ -137,7 +141,8 @@ public static class AppHost
                 provider.GetService<SessionStatsService>(),
                 provider.GetService<IPopupService>(),
                 () => _ = provider.GetRequiredService<IHotkeyCoordinator>()
-                    .ExecuteActionAsync(LayoutFix.Core.Models.HotkeyAction.Undo)));
+                    .ExecuteActionAsync(LayoutFix.Core.Models.HotkeyAction.Undo),
+                provider.GetService<IClipboardService>()));
         
         // UI
         services.AddSingleton<TrayManager>();

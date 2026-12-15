@@ -27,6 +27,7 @@ public class TranslatorForm : Form
     private TextBox _txtSource = null!;
     private TextBox _txtTarget = null!;
     private Button _btnCopy = null!;
+    private Button _btnProofread = null!;
     private Button _btnCancel = null!;
     private Label _lblStatus = null!;
     private ListBox _lstHistory = null!;
@@ -170,16 +171,32 @@ public class TranslatorForm : Form
         _btnSwap = new Button { Text = "⇄", Width = 40, Height = 30, Location = new Point(0, 5), FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
         _btnSwap.FlatAppearance.BorderSize = 0;
         
-        _cmbTargetLang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180, Location = new Point(50, 5), DisplayMember = "Name", FlatStyle = FlatStyle.Flat };
+        _cmbTargetLang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, Location = new Point(48, 5), DisplayMember = "Name", FlatStyle = FlatStyle.Flat };
         _cmbTargetLang.Items.AddRange(targetLocales.Cast<object>().ToArray());
         SelectLanguage(_cmbTargetLang, _settingsService.Current.TranslateLang1);
         
-        _btnCopy = new Button { Text = _locService.GetString("Translator_Copy", "Copy"), FlatStyle = FlatStyle.Flat, Width = 120, Height = 30, Location = new Point(240, 5), Cursor = Cursors.Hand };
+        _btnCopy = new Button { Text = _locService.GetString("Translator_Copy", "Copy"), FlatStyle = FlatStyle.Flat, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowOnly, MinimumSize = new Size(92, 30), Height = 30, Location = new Point(226, 5), Cursor = Cursors.Hand };
         _btnCopy.FlatAppearance.BorderSize = 0;
+
+        _btnProofread = new Button
+        {
+            Text = _locService.GetString("Translator_Proofread", "Proofread"),
+            FlatStyle = FlatStyle.Flat,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowOnly,
+            MinimumSize = new Size(96, 30),
+            Height = 30,
+            Location = new Point(_btnCopy.Right + 8, 5),
+            Cursor = Cursors.Hand,
+            AccessibleName = "Translator.Proofread"
+        };
+        _btnProofread.FlatAppearance.BorderSize = 0;
+        _pnlTargetHeader.Layout += (_, _) => _btnProofread.Left = _btnCopy.Right + 8;
 
         _pnlTargetHeader.Controls.Add(_btnSwap);
         _pnlTargetHeader.Controls.Add(_cmbTargetLang);
         _pnlTargetHeader.Controls.Add(_btnCopy);
+        _pnlTargetHeader.Controls.Add(_btnProofread);
 
         var pnlTargetBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(1) };
         _txtTarget = new TextBox { Multiline = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, ScrollBars = ScrollBars.Vertical, ReadOnly = true, Margin = new Padding(10) };
@@ -291,6 +308,7 @@ public class TranslatorForm : Form
         _btnCopy.Click += (s, e) => {
             if (!string.IsNullOrEmpty(_txtTarget.Text)) Clipboard.SetText(_txtTarget.Text);
         };
+        _btnProofread.Click += (s, e) => _ = ProofreadCurrentTextAsync();
     }
 
     private void ApplyTheme()
@@ -312,6 +330,8 @@ public class TranslatorForm : Form
         _btnSwap.ForeColor = _borderColor;
         _btnCopy.ForeColor = _textColor;
         _btnCopy.BackColor = _bgColor;
+        _btnProofread.ForeColor = _textColor;
+        _btnProofread.BackColor = _bgColor;
         _btnCancel.ForeColor = _textColor;
         _btnCancel.BackColor = _bgColor;
 
@@ -459,6 +479,71 @@ public class TranslatorForm : Form
         _translationCancellation?.Cancel();
         if (!IsDisposed && !Disposing)
             _btnCancel.Enabled = false;
+    }
+
+    private async Task ProofreadCurrentTextAsync()
+    {
+        _debounceTimer.Stop();
+        _translationCancellation?.Cancel();
+        var cancellation = new CancellationTokenSource();
+        _translationCancellation = cancellation;
+
+        try
+        {
+            var text = _txtSource.Text.Trim();
+            if (string.IsNullOrEmpty(text))
+            {
+                _txtTarget.Text = "";
+                _lblStatus.Text = "";
+                return;
+            }
+
+            var sourceLang = GetSelectedLanguage(_cmbSourceLang, "auto");
+            _lblStatus.Text = _locService.GetString("Translator_Proofreading", "Proofreading...");
+            _btnCancel.Enabled = true;
+            _btnCancel.Visible = true;
+
+            string result;
+            if (_settingsService.Current.UseOfflineTranslation)
+            {
+                if (!_offlineService.IsModelAvailable())
+                    throw new FileNotFoundException("Offline translation model is not downloaded.");
+                result = await _offlineService.ProofreadAsync(text, sourceLang, cancellation.Token);
+            }
+            else
+            {
+                if (!_settingsService.Current.OnlineTranslationEnabled)
+                    throw new InvalidOperationException(
+                        "Online proofreading requires enabling online translation and selecting an OpenAI-compatible provider.");
+                result = await _translationService.ProofreadAsync(text, sourceLang, cancellation.Token);
+            }
+
+            if (cancellation != _translationCancellation || IsDisposed || Disposing) return;
+            _txtTarget.Text = result;
+            _lblStatus.Text = _locService.GetString("Translator_Ready", "Ready");
+        }
+        catch (OperationCanceledException)
+        {
+            if (cancellation == _translationCancellation && !IsDisposed && !Disposing)
+                _lblStatus.Text = _locService.GetString("Translator_Cancelled", "Cancelled");
+        }
+        catch (Exception ex)
+        {
+            if (cancellation != _translationCancellation || IsDisposed || Disposing) return;
+            _txtTarget.Text =
+                _locService.GetString("Translator_ErrorPrefix", "Error:") + " " + ex.Message;
+            _lblStatus.Text = _locService.GetString("Translator_Error", "Error");
+        }
+        finally
+        {
+            if (cancellation == _translationCancellation)
+            {
+                _translationCancellation = null;
+                if (!IsDisposed && !Disposing)
+                    _btnCancel.Visible = false;
+            }
+            cancellation.Dispose();
+        }
     }
 
     private static string GetSelectedLanguage(ComboBox comboBox, string fallback) =>

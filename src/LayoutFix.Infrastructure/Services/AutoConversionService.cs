@@ -51,6 +51,8 @@ public sealed class AutoConversionService : IDisposable
     private readonly SessionStatsService? _sessionStats;
     private readonly IPopupService? _popupService;
     private readonly Action? _requestUndo;
+    private readonly IClipboardService? _clipboardService;
+    private readonly Func<DateTimeOffset>? _localNowProvider;
     private readonly Channel<InputObservation> _inputQueue;
     private readonly Task _inputProcessor;
     private readonly List<string> _typedUnits = [];
@@ -81,7 +83,9 @@ public sealed class AutoConversionService : IDisposable
         IAutoCorrectionMemory? correctionMemory = null,
         SessionStatsService? sessionStats = null,
         IPopupService? popupService = null,
-        Action? requestUndo = null)
+        Action? requestUndo = null,
+        IClipboardService? clipboardService = null,
+        Func<DateTimeOffset>? localNowProvider = null)
     {
         _keyboardHook = keyboardHook;
         _mouseHook = mouseHook;
@@ -98,6 +102,8 @@ public sealed class AutoConversionService : IDisposable
         _sessionStats = sessionStats;
         _popupService = popupService;
         _requestUndo = requestUndo;
+        _clipboardService = clipboardService;
+        _localNowProvider = localNowProvider;
 
         _inputQueue = Channel.CreateBounded<InputObservation>(new BoundedChannelOptions(512)
         {
@@ -310,7 +316,7 @@ public sealed class AutoConversionService : IDisposable
             return;
         }
 
-        var replacement = FindUserAutocorrect(word);
+        var replacement = await FindExpandedUserAutocorrectAsync(word, cancellationToken);
         string? targetLayoutCode = null;
         var turnOffCapsLock = false;
         var contextLanguages = GetValidContextLanguages(window);
@@ -339,7 +345,7 @@ public sealed class AutoConversionService : IDisposable
                     out var capsNormalizedCore))
             {
                 turnOffCapsLock = true;
-                replacement = FindUserAutocorrect(capsNormalizedCore);
+                replacement = await FindExpandedUserAutocorrectAsync(capsNormalizedCore, cancellationToken);
                 if (replacement != null)
                 {
                     replacement = (hasTrimmedCore ? prefix : string.Empty) + replacement + (hasTrimmedCore ? suffix : string.Empty);
@@ -373,7 +379,7 @@ public sealed class AutoConversionService : IDisposable
             }
             else if (replacement == null && hasTrimmedCore)
             {
-                replacement = FindUserAutocorrect(core);
+                replacement = await FindExpandedUserAutocorrectAsync(core, cancellationToken);
                 if (replacement != null)
                 {
                     replacement = prefix + replacement + suffix;
@@ -823,15 +829,43 @@ public sealed class AutoConversionService : IDisposable
         return KeyboardLayoutIdentity.SameCulture(current, target);
     }
 
-    private string? FindUserAutocorrect(string word)
+    private async Task<string?> FindExpandedUserAutocorrectAsync(string word, CancellationToken cancellationToken)
     {
         foreach (var pair in _settingsService.Current.UserAutocorrect)
         {
-            if (string.Equals(pair.Key, word, StringComparison.OrdinalIgnoreCase) &&
-                !string.IsNullOrEmpty(pair.Value))
+            if (!string.Equals(pair.Key, word, StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrEmpty(pair.Value))
             {
-                return ApplySourceCasing(word, pair.Value);
+                continue;
             }
+
+            var template = pair.Value;
+            if (!SnippetTemplateExpander.ContainsTemplateSyntax(template))
+                return ApplySourceCasing(word, template);
+
+            string? clipboardText = null;
+            if (SnippetTemplateExpander.RequiresClipboard(template) && _clipboardService != null)
+            {
+                try
+                {
+                    using var clipboardTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    clipboardTimeout.CancelAfter(200);
+                    clipboardText = await _clipboardService.ReadTextAsync(clipboardTimeout.Token);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    clipboardText = null;
+                }
+            }
+
+            return SnippetTemplateExpander.Expand(
+                template,
+                _localNowProvider?.Invoke() ?? DateTimeOffset.Now,
+                clipboardText);
         }
 
         return null;

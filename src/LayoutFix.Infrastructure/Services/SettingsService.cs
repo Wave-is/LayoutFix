@@ -258,9 +258,13 @@ public class SettingsService : ISettingsService
         settings.AutoConversionBlacklistedProcesses ??= defaults.AutoConversionBlacklistedProcesses;
         settings.UserExceptions ??= defaults.UserExceptions;
         settings.UserAutocorrect ??= defaults.UserAutocorrect;
+        settings.TranslationGlossary ??= defaults.TranslationGlossary;
         settings.DisabledLanguages ??= defaults.DisabledLanguages;
         settings.DiagnosticLogDirectory ??= defaults.DiagnosticLogDirectory;
         settings.ProfileSyncDirectory ??= defaults.ProfileSyncDirectory;
+        settings.OnlineTranslationProvider = NormalizeProvider(settings.OnlineTranslationProvider);
+        settings.CustomTranslationEndpoint ??= string.Empty;
+        settings.CustomTranslationModel ??= string.Empty;
 
         if (settings.Version < 5)
         {
@@ -368,6 +372,41 @@ public class SettingsService : ISettingsService
             // Existing upgraded profiles already completed initial setup.
             settings.OnboardingCompleted = true;
         }
+
+        if (settings.Version < 17)
+        {
+            if (!settings.HotkeyConfigs.Any(config =>
+                    string.Equals(config.Action, nameof(HotkeyAction.QuickActionPalette), StringComparison.OrdinalIgnoreCase)))
+            {
+                settings.HotkeyConfigs.Add(new HotkeyConfig
+                {
+                    Action = nameof(HotkeyAction.QuickActionPalette),
+                    Hotkey = "Ctrl+Alt+A",
+                    Preset = 1,
+                    Enabled = true
+                });
+            }
+
+            if (!settings.HotkeyConfigs.Any(config =>
+                    string.Equals(config.Action, nameof(HotkeyAction.Proofread), StringComparison.OrdinalIgnoreCase)))
+            {
+                settings.HotkeyConfigs.Add(new HotkeyConfig
+                {
+                    Action = nameof(HotkeyAction.Proofread),
+                    Hotkey = "Ctrl+Alt+R",
+                    Preset = 1,
+                    Enabled = true
+                });
+            }
+        }
         return settings;
     }
+
+    private static string NormalizeProvider(string? provider) => provider?.Trim().ToLowerInvariant() switch
+    {
+        "deepl" => "deepl",
+        "libretranslate" => "libretranslate",
+        "openai-compatible" => "openai-compatible",
+        _ => "google"
+    };
 }

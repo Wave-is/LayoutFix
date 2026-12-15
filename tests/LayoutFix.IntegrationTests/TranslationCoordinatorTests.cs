@@ -285,6 +285,75 @@ public class TranslationCoordinatorTests
             await coordinator.QueueTranslationAsync(lateSelection, "uk"));
     }
 
+    [Fact]
+    public async Task QueueProofreadAsync_UsesOfflineProofreadAndReplacesEnvelopePreservingWhitespace()
+    {
+        var offline = new RecordingProofreadOfflineService("Hello fixed world.");
+        var transaction = new RecordingTextTransactionService();
+        var settings = new FakeSettingsService
+        {
+            Current = new AppSettings
+            {
+                UseOfflineTranslation = true,
+                OfflineModelType = "pro"
+            }
+        };
+        using var coordinator = CreateCoordinator(
+            new ControllableTranslationService(),
+            transaction,
+            settings: settings,
+            offline: offline);
+
+        var queued = await coordinator.QueueProofreadAsync(
+            Selection with { Text = "  Helo fixd wrld.  " },
+            "en");
+        Assert.True(queued);
+
+        var replaced = await transaction.Replaced.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("  Hello fixed world.  ", replaced);
+        Assert.Equal("Helo fixd wrld.", offline.LastInput);
+    }
+
+    [Fact]
+    public async Task QueueProofreadAsync_RejectsOnlineProofreadWhenConsentDisabled()
+    {
+        var transaction = new RecordingTextTransactionService();
+        var popup = new RecordingPopupService();
+        var settings = new FakeSettingsService
+        {
+            Current = new AppSettings
+            {
+                UseOfflineTranslation = false,
+                OnlineTranslationEnabled = false,
+                OnlineTranslationProvider = "openai-compatible"
+            }
+        };
+        using var coordinator = CreateCoordinator(
+            new ControllableTranslationService(),
+            transaction,
+            settings: settings,
+            popup: popup);
+
+        Assert.True(await coordinator.QueueProofreadAsync(Selection, "en"));
+        var message = await popup.Notified.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Contains("LF-TR-002", message);
+        Assert.False(transaction.Replaced.Task.IsCompleted);
+    }
+
+    private sealed class RecordingProofreadOfflineService(string result) : IOfflineTranslationService
+    {
+        public string? LastInput { get; private set; }
+        public bool IsModelAvailable() => true;
+        public Task<string> TranslateAsync(string text, string targetLanguageCode, string sourceLanguageCode = "auto", CancellationToken cancellationToken = default) =>
+            Task.FromResult(text);
+        public Task<string> ProofreadAsync(string text, string languageCode = "auto", CancellationToken cancellationToken = default)
+        {
+            LastInput = text;
+            return Task.FromResult(result);
+        }
+    }
+
     private static TranslationCoordinator CreateCoordinator(
         ITranslationService online,
         RecordingTextTransactionService transaction,

@@ -76,6 +76,50 @@ public sealed class OfflineTranslationWorkerClient : IOfflineTranslationService,
         if (!IsModelAvailable(model))
             throw new FileNotFoundException("Offline translation model is not downloaded.");
 
+        var glossary = TranslationGlossaryHelper.Protect(text, _settings.Current.TranslationGlossary);
+        var raw = await ExecuteWorkerRequestAsync(
+            model.Id,
+            new OfflineTranslationRequest(
+                glossary.ProtectedText,
+                targetLanguageCode,
+                string.IsNullOrWhiteSpace(sourceLanguageCode) ? "auto" : sourceLanguageCode,
+                "translate"),
+            cancellationToken);
+        return glossary.Restore(raw).Trim();
+    }
+
+    public async Task<string> ProofreadAsync(
+        string text,
+        string languageCode = "auto",
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        if (text.Length > MaximumInputLength)
+            throw new ArgumentException($"Offline proofreading input exceeds {MaximumInputLength} characters.", nameof(text));
+
+        var model = OfflineModelCatalog.Get(_settings.Current.OfflineModelType);
+        if (model.Id == OfflineModelCatalog.Alma.Id)
+            throw new NotSupportedException(
+                "ALMA is a translation-only model. Choose Light, Balanced, or an OpenAI-compatible provider for proofreading.");
+        if (!IsModelAvailable(model))
+            throw new FileNotFoundException("Offline translation model is not downloaded.");
+
+        return await ExecuteWorkerRequestAsync(
+            model.Id,
+            new OfflineTranslationRequest(
+                text,
+                "auto",
+                string.IsNullOrWhiteSpace(languageCode) ? "auto" : languageCode,
+                "proofread"),
+            cancellationToken);
+    }
+
+    private async Task<string> ExecuteWorkerRequestAsync(
+        string modelId,
+        OfflineTranslationRequest request,
+        CancellationToken cancellationToken)
+    {
         await _gate.WaitAsync(cancellationToken);
         Process? worker = null;
         try
@@ -86,11 +130,7 @@ public sealed class OfflineTranslationWorkerClient : IOfflineTranslationService,
                 cancellationToken,
                 timeout.Token);
 
-            worker = await EnsureWorkerAsync(model.Id, linked.Token);
-            var request = new OfflineTranslationRequest(
-                text,
-                targetLanguageCode,
-                string.IsNullOrWhiteSpace(sourceLanguageCode) ? "auto" : sourceLanguageCode);
+            worker = await EnsureWorkerAsync(modelId, linked.Token);
             var json = JsonSerializer.Serialize(request);
             await _writer!.WriteLineAsync(json.AsMemory(), linked.Token);
             await _writer.FlushAsync(linked.Token);

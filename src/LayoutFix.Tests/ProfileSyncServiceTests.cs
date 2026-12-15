@@ -22,6 +22,7 @@ public sealed class ProfileSyncServiceTests : IDisposable
         {
             UserExceptions = ["layoutfix", "github"],
             UserAutocorrect = new Dictionary<string, string> { ["teh"] = "the" },
+            TranslationGlossary = new Dictionary<string, string> { ["API"] = "АПИ" },
             BlacklistedProcesses = ["custom-blocked.exe"],
             AutoConversionBlacklistedProcesses = ["Code.exe"],
             DisabledLanguages = ["uk-UA"],
@@ -53,6 +54,7 @@ public sealed class ProfileSyncServiceTests : IDisposable
         Assert.Contains("localonly", destination.UserExceptions);
         Assert.Equal("the", destination.UserAutocorrect["teh"]);
         Assert.Equal("on my way", destination.UserAutocorrect["omw"]);
+        Assert.Equal("АПИ", destination.TranslationGlossary["API"]);
         Assert.Contains("custom-blocked.exe", destination.BlacklistedProcesses);
         Assert.False(destination.SmartCapsLockEnabled);
         Assert.True(destination.RememberLayoutPerApp);

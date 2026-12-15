@@ -55,7 +55,21 @@ public sealed class TranslationCoordinator : ITranslationCoordinator
         TextSelection selection,
         string targetLanguage,
         string sourceLanguage = "auto",
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        EnqueueRequestAsync(selection, targetLanguage, sourceLanguage, isProofread: false, cancellationToken);
+
+    public ValueTask<bool> QueueProofreadAsync(
+        TextSelection selection,
+        string languageCode = "auto",
+        CancellationToken cancellationToken = default) =>
+        EnqueueRequestAsync(selection, "auto", languageCode, isProofread: true, cancellationToken);
+
+    private ValueTask<bool> EnqueueRequestAsync(
+        TextSelection selection,
+        string targetLanguage,
+        string sourceLanguage,
+        bool isProofread,
+        CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (cancellationToken.IsCancellationRequested)
@@ -64,19 +78,21 @@ public sealed class TranslationCoordinator : ITranslationCoordinator
         var settingsAtQueueTime = _settings.Current;
         var requestId = Interlocked.Increment(ref _nextRequestId);
         var provider = settingsAtQueueTime.UseOfflineTranslation ? "offline" : "online";
+        var phase = isProofread ? "proofread-queue" : "translation-queue";
         if (_queue.Writer.TryWrite(
                 new TranslationRequest(
                     requestId,
                     selection,
                     targetLanguage,
                     sourceLanguage,
+                    isProofread,
                     settingsAtQueueTime.UseOfflineTranslation,
                     settingsAtQueueTime.OnlineTranslationEnabled,
                     settingsAtQueueTime.OfflineModelType,
                     cancellationToken)))
         {
             _logger.LogInfo(
-                $"SupportDiagnostic: TranslationRequestId={requestId}; Phase=translation-queue; " +
+                $"SupportDiagnostic: TranslationRequestId={requestId}; Phase={phase}; " +
                 $"Outcome=accepted; Provider={provider}; Model={DiagnosticValue(settingsAtQueueTime.OfflineModelType)}; " +
                 $"SourceLanguage={DiagnosticValue(sourceLanguage)}; TargetLanguage={DiagnosticValue(targetLanguage)}; " +
                 $"InputLength={selection.Text.Length}.");
@@ -120,7 +136,30 @@ public sealed class TranslationCoordinator : ITranslationCoordinator
                 }
 
                 string translated;
-                if (request.UseOfflineTranslationAtQueueTime)
+                if (request.IsProofread)
+                {
+                    if (request.UseOfflineTranslationAtQueueTime)
+                    {
+                        if (!_offlineTranslation.IsModelAvailable())
+                            throw new FileNotFoundException("Offline translation model is not downloaded.");
+                        translated = await _offlineTranslation.ProofreadAsync(
+                            envelope.Core,
+                            request.SourceLanguage,
+                            cancellationToken);
+                    }
+                    else
+                    {
+                        if (!request.OnlineTranslationEnabledAtQueueTime ||
+                            !_settings.Current.OnlineTranslationEnabled)
+                            throw new InvalidOperationException(
+                                "Online proofreading requires enabling online translation and selecting an OpenAI-compatible provider.");
+                        translated = await _onlineTranslation.ProofreadAsync(
+                            envelope.Core,
+                            request.SourceLanguage,
+                            cancellationToken);
+                    }
+                }
+                else if (request.UseOfflineTranslationAtQueueTime)
                 {
                     if (!_offlineTranslation.IsModelAvailable())
                         throw new FileNotFoundException("Offline translation model is not downloaded.");
@@ -322,6 +361,7 @@ public sealed class TranslationCoordinator : ITranslationCoordinator
         TextSelection Selection,
         string TargetLanguage,
         string SourceLanguage,
+        bool IsProofread,
         bool UseOfflineTranslationAtQueueTime,
         bool OnlineTranslationEnabledAtQueueTime,
         string OfflineModelAtQueueTime,

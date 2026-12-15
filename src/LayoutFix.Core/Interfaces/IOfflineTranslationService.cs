@@ -10,5 +10,10 @@ public interface IOfflineTranslationService
         string targetLanguageCode,
         string sourceLanguageCode = "auto",
         CancellationToken cancellationToken = default);
+    Task<string> ProofreadAsync(
+        string text,
+        string languageCode = "auto",
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Offline proofreading is not supported by this provider.");
     bool IsModelAvailable();
 }

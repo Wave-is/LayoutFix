@@ -37,11 +37,13 @@ public static class OfflineTranslationWorkerHost
                 {
                     var request = JsonSerializer.Deserialize<OfflineTranslationRequest>(line)
                         ?? throw new InvalidDataException("Invalid worker request.");
-                    var translation = await translator.TranslateAsync(
-                        request.Text,
-                        request.TargetLanguage,
-                        request.SourceLanguage);
-                    response = new OfflineTranslationResponse(true, translation, null);
+                    var result = string.Equals(request.Mode, "proofread", StringComparison.OrdinalIgnoreCase)
+                        ? await translator.ProofreadAsync(request.Text, request.SourceLanguage)
+                        : await translator.TranslateAsync(
+                            request.Text,
+                            request.TargetLanguage,
+                            request.SourceLanguage);
+                    response = new OfflineTranslationResponse(true, result, null);
                 }
                 catch (Exception exception)
                 {

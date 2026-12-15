@@ -15,6 +15,7 @@ internal sealed class OfflineTranslationService : IOfflineTranslationService, ID
     private readonly SemaphoreSlim _translationLock = new(1, 1);
     private LLamaWeights? _weights;
     private StatelessExecutor? _executor;
+    private StatelessExecutor? _proofreadExecutor;
     private string _currentLoadedModel = "";
     private int _disposeState;
 
@@ -55,6 +56,7 @@ internal sealed class OfflineTranslationService : IOfflineTranslationService, ID
 
         LLamaWeights? newWeights = null;
         StatelessExecutor? newExecutor = null;
+        StatelessExecutor? newProofreadExecutor = null;
         try
         {
             newWeights = LLamaWeights.LoadFromFile(parameters);
@@ -66,6 +68,14 @@ internal sealed class OfflineTranslationService : IOfflineTranslationService, ID
                 ApplyTemplate = _modelType != OfflineModelCatalog.Alma.Id,
                 SystemMessage = GetSystemMessage(_modelType)
             };
+            if (_modelType != OfflineModelCatalog.Alma.Id)
+            {
+                newProofreadExecutor = new StatelessExecutor(newWeights, parameters)
+                {
+                    ApplyTemplate = true,
+                    SystemMessage = GetProofreadSystemMessage()
+                };
+            }
         }
         catch
         {
@@ -76,6 +86,7 @@ internal sealed class OfflineTranslationService : IOfflineTranslationService, ID
         var oldWeights = _weights;
         _weights = newWeights;
         _executor = newExecutor;
+        _proofreadExecutor = newProofreadExecutor;
         _currentLoadedModel = path;
         oldWeights?.Dispose();
         _logger.LogInfo("Offline translation model initialized successfully.");
@@ -173,13 +184,109 @@ internal sealed class OfflineTranslationService : IOfflineTranslationService, ID
         }
     }
 
-    private async Task<string> InferAsync(
+    public async Task<string> ProofreadAsync(
+        string text,
+        string languageCode = "auto",
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        if (text.Length > MaximumInputLength)
+            throw new ArgumentException($"Offline proofreading input exceeds {MaximumInputLength} characters.", nameof(text));
+        if (_modelType == OfflineModelCatalog.Alma.Id)
+        {
+            throw new NotSupportedException(
+                "ALMA is a translation-only model. Choose Light, Balanced, or an OpenAI-compatible provider for proofreading.");
+        }
+        if (!IsModelAvailable()) throw new FileNotFoundException("Offline translation model is not downloaded.");
+
+        await _translationLock.WaitAsync(cancellationToken);
+        try
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
+            await Task.Run(InitializeModel, cancellationToken);
+
+            var promptProtection = OfflineTranslationPromptProtector.Protect(text);
+            var languageHint = string.IsNullOrWhiteSpace(languageCode) || languageCode.Equals("auto", StringComparison.OrdinalIgnoreCase)
+                ? "the original language"
+                : GetLanguageName(languageCode);
+            var prompt =
+                $"Proofread and correct spelling, grammar, and punctuation errors in {languageHint}.\n" +
+                "Preserve the exact original language, meaning, paragraph breaks, markdown structure, and every {LF_PROTECTED_0000}-style placeholder unchanged.\n" +
+                "Return only the corrected text.\n\n" +
+                $"Source text:\n{promptProtection.ProtectedText}\n\n" +
+                "Corrected text:";
+
+            var inferenceParameters = new InferenceParams
+            {
+                MaxTokens = 320,
+                AntiPrompts = ["<|im_end|>", "<end_of_turn>"],
+                SamplingPipeline = new GreedySamplingPipeline()
+            };
+
+            var rawResult = await InferAsync(_proofreadExecutor!, prompt, inferenceParameters, cancellationToken);
+            if (promptProtection.TryRestore(rawResult, out var restored) &&
+                TryAcceptProofreadResult(text, restored, out var accepted))
+            {
+                return accepted;
+            }
+
+            throw new InvalidDataException("Offline model returned an unsafe or implausible proofread result.");
+        }
+        finally
+        {
+            _translationLock.Release();
+        }
+    }
+
+    private static bool TryAcceptProofreadResult(string source, string candidate, out string accepted)
+    {
+        accepted = (candidate ?? string.Empty).Trim();
+        if (accepted.Length == 0)
+            return false;
+
+        string[] prefixes =
+        [
+            "Corrected text:",
+            "Proofread text:",
+            "Here is the corrected text:"
+        ];
+        foreach (var prefix in prefixes)
+        {
+            if (accepted.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                accepted = accepted[prefix.Length..].Trim();
+                break;
+            }
+        }
+
+        if (accepted.Length == 0)
+            return false;
+
+        if (source.Length >= 12 &&
+            (accepted.Length < source.Length * 0.35 || accepted.Length > Math.Max(120, source.Length * 2.5)))
+        {
+            accepted = string.Empty;
+            return false;
+        }
+
+        return true;
+    }
+
+    private Task<string> InferAsync(
+        string prompt,
+        InferenceParams inferenceParameters,
+        CancellationToken cancellationToken) =>
+        InferAsync(_executor!, prompt, inferenceParameters, cancellationToken);
+
+    private static async Task<string> InferAsync(
+        StatelessExecutor executor,
         string prompt,
         InferenceParams inferenceParameters,
         CancellationToken cancellationToken)
     {
         var result = new StringBuilder();
-        await foreach (var textPart in _executor!.InferAsync(prompt, inferenceParameters, cancellationToken))
+        await foreach (var textPart in executor.InferAsync(prompt, inferenceParameters, cancellationToken))
             result.Append(textPart);
 
         return result.ToString();
@@ -299,6 +406,9 @@ internal sealed class OfflineTranslationService : IOfflineTranslationService, ID
               "omitting or summarizing content.";
     }
 
+    private static string GetProofreadSystemMessage() =>
+        "You are a precise proofreading engine. Fix spelling, grammar, and punctuation errors in the user's text while keeping its exact language, tone, meaning, formatting, and {LF_PROTECTED_0000} placeholders unchanged. Return only the corrected text without labels, notes, or explanations.";
+
     private static string GetScriptConstraint(string targetLanguageCode) =>
         targetLanguageCode switch
         {
@@ -330,6 +440,7 @@ internal sealed class OfflineTranslationService : IOfflineTranslationService, ID
         try
         {
             _executor = null;
+            _proofreadExecutor = null;
             _weights?.Dispose();
             _weights = null;
         }

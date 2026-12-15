@@ -4,7 +4,7 @@ namespace LayoutFix.Core.Models;
 
 public class AppSettings
 {
-    public const int CurrentVersion = 16;
+    public const int CurrentVersion = 17;
     public static IReadOnlyList<string> DefaultAutoConversionBlacklistedProcesses { get; } =
     [
         "devenv.exe", "Code.exe", "Code - Insiders.exe", "VSCodium.exe",
@@ -61,7 +61,9 @@ public class AppSettings
         new() { Action = "Translate2", Hotkey = "Alt+T", Preset = 1, Enabled = true },
         new() { Action = "Translate3", Hotkey = "Ctrl+Alt+T", Preset = 1, Enabled = true },
         new() { Action = "OpenTranslator", Hotkey = "Ctrl+Alt+Space", Preset = 1, Enabled = true },
-        new() { Action = "Undo", Hotkey = "Ctrl+Shift+Backspace", Preset = 1, Enabled = true }
+        new() { Action = "Undo", Hotkey = "Ctrl+Shift+Backspace", Preset = 1, Enabled = true },
+        new() { Action = "QuickActionPalette", Hotkey = "Ctrl+Alt+A", Preset = 1, Enabled = true },
+        new() { Action = "Proofread", Hotkey = "Ctrl+Alt+R", Preset = 1, Enabled = true }
     };
 
     public List<string> LayoutOrder { get; set; } = ["en-US", "ru-RU", "uk-UA"];
@@ -89,6 +91,10 @@ public class AppSettings
     public string DiagnosticLogDirectory { get; set; } = string.Empty;
     public bool UseOfflineTranslation { get; set; } = false;
     public bool OnlineTranslationEnabled { get; set; } = false;
+    public string OnlineTranslationProvider { get; set; } = "google";
+    public string CustomTranslationEndpoint { get; set; } = string.Empty;
+    public string CustomTranslationModel { get; set; } = string.Empty;
+    public Dictionary<string, string> TranslationGlossary { get; set; } = new();
     public bool TranslationHistoryEnabled { get; set; } = false;
     public string TransliterationTable { get; set; } = "GOST";
     public List<string> BlacklistedProcesses { get; set; } = [];

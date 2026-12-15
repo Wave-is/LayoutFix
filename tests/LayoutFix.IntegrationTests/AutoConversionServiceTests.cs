@@ -1134,7 +1134,9 @@ public class AutoConversionServiceTests
         FakeMouseHook? mouseHook = null,
         SessionStatsService? sessionStats = null,
         IPopupService? popupService = null,
-        Action? requestUndo = null) => new(
+        Action? requestUndo = null,
+        IClipboardService? clipboardService = null,
+        Func<DateTimeOffset>? localNowProvider = null) => new(
             hook,
             mouseHook ?? new FakeMouseHook(),
             settings ?? CreateSettings(),
@@ -1149,7 +1151,9 @@ public class AutoConversionServiceTests
             correctionMemory,
             sessionStats,
             popupService,
-            requestUndo);
+            requestUndo,
+            clipboardService,
+            localNowProvider);
 
     [Theory]
     [InlineData("hj,jn", "робот")]
@@ -1446,6 +1450,70 @@ public class AutoConversionServiceTests
         while (DateTime.UtcNow < deadline && stats.AutoCorrectionsCount == 0)
             await Task.Delay(10);
         Assert.Equal(1, stats.AutoCorrectionsCount);
+    }
+
+    [Fact]
+    public async Task UserAutocorrect_ExpandsMultilineDateAndClipboardTemplatesOnlyWhenRequested()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector();
+        var settings = CreateSettings();
+        settings.Current.UserAutocorrect["sig"] = @"Best regards,\n{date}";
+        settings.Current.UserAutocorrect["ref"] = "Ref: {clipboard}";
+        var clipboard = new CountingClipboardService("ISSUE-42");
+        var fixedTime = new DateTimeOffset(2026, 12, 15, 14, 30, 0, TimeSpan.Zero);
+
+        using var service = CreateService(
+            hook,
+            input,
+            new FakeActiveWindowProvider { LayoutCode = "en-US" },
+            new FakeDictionaryAnalyzer(false),
+            settings,
+            clipboardService: clipboard,
+            localNowProvider: () => fixedTime);
+
+        hook.Type(("s", "s"), ("i", "i"), ("g", "g"));
+        hook.Press("space", " ");
+        await input.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(["Best regards,\n2026-12-15", " "], input.SentText);
+        Assert.Equal(0, clipboard.ReadCount);
+
+        var secondHook = new FakeKeyboardHook();
+        var secondInput = new RecordingInputInjector();
+        using var secondService = CreateService(
+            secondHook,
+            secondInput,
+            new FakeActiveWindowProvider { LayoutCode = "en-US" },
+            new FakeDictionaryAnalyzer(false),
+            settings,
+            clipboardService: clipboard,
+            localNowProvider: () => fixedTime);
+
+        secondHook.Type(("r", "r"), ("e", "e"), ("f", "f"));
+        secondHook.Press("space", " ");
+        await secondInput.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(["Ref: ISSUE-42", " "], secondInput.SentText);
+        Assert.Equal(1, clipboard.ReadCount);
+    }
+
+    private sealed class CountingClipboardService(string text) : IClipboardService
+    {
+        public int ReadCount { get; private set; }
+        public Task<IClipboardSnapshot> CaptureAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IClipboardSnapshot>(new EmptySnapshot());
+        public Task RestoreAsync(IClipboardSnapshot snapshot, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+        public Task<string?> ReadTextAsync(CancellationToken cancellationToken = default)
+        {
+            ReadCount++;
+            return Task.FromResult<string?>(text);
+        }
+        public Task SetTextAsync(string value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public uint GetSequenceNumber() => 1;
+        public void Dispose() { }
+        private sealed class EmptySnapshot : IClipboardSnapshot { public void Dispose() { } }
     }
 
     private sealed class BlockingModifierInputInjector : IInputInjector

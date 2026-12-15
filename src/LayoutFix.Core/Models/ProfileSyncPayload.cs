@@ -9,6 +9,7 @@ public sealed class ProfileSyncPayload
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public List<string> UserExceptions { get; set; } = [];
     public Dictionary<string, string> UserAutocorrect { get; set; } = new();
+    public Dictionary<string, string> TranslationGlossary { get; set; } = new();
     public List<HotkeyConfig> HotkeyConfigs { get; set; } = [];
     public List<string> BlacklistedProcesses { get; set; } = [];
     public List<string> AutoConversionBlacklistedProcesses { get; set; } = [];

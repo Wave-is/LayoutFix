@@ -766,6 +766,91 @@ public class UIAutomationTests
         Assert.Contains("LF-HK-004", notification);
     }
 
+    [Fact]
+    public async Task QuickActionPalette_ShowsPaletteAndExecutesSelectedAction()
+    {
+        var palette = new AutoSelectPaletteProvider(HotkeyAction.ChangeCase);
+        var transaction = new RecordingTextTransactionService("hello");
+        using var coordinator = new HotkeyCoordinator(
+            new FakeKeyboardHook(),
+            transaction,
+            new FakeSettingsService(),
+            new FakeKeyboardLayoutManager(),
+            new LayoutConverter(),
+            new TextTransformer(),
+            new TransliterationService(),
+            new NumberToTextConverter(),
+            new NullLogger(),
+            new RecordingActiveWindowProvider(),
+            new NullSoundService(),
+            new FakeTranslationCoordinator(),
+            new NullTranslatorWindowProvider(),
+            quickActionPaletteProvider: palette);
+
+        await coordinator.ExecuteActionAsync(HotkeyAction.QuickActionPalette);
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        while (DateTime.UtcNow < deadline && transaction.ReplaceCount == 0)
+            await Task.Delay(10);
+
+        Assert.Equal(1, palette.ShowCount);
+        Assert.Equal("HELLO", transaction.ReplacementText);
+    }
+
+    [Fact]
+    public async Task PastePlain_PastesPlainTextAndRestoresClipboardSnapshot()
+    {
+        var clipboard = new FakePlainPasteClipboardService("Plain text");
+        var input = new RecordingHotkeyInputInjector();
+        using var coordinator = new HotkeyCoordinator(
+            new FakeKeyboardHook(),
+            new RecordingTextTransactionService("unused"),
+            new FakeSettingsService(),
+            new FakeKeyboardLayoutManager(),
+            new LayoutConverter(),
+            new TextTransformer(),
+            new TransliterationService(),
+            new NumberToTextConverter(),
+            new NullLogger(),
+            new RecordingActiveWindowProvider(),
+            new NullSoundService(),
+            new FakeTranslationCoordinator(),
+            new NullTranslatorWindowProvider(),
+            clipboardService: clipboard,
+            inputInjector: input,
+            textTargetGuard: new AllowTargetGuard());
+
+        await coordinator.ExecuteActionAsync(HotkeyAction.PastePlain);
+
+        Assert.Contains("Plain text", clipboard.SetTexts);
+        Assert.True(clipboard.SnapshotRestored);
+        Assert.Equal(["Ctrl+v"], input.KeyCombinations);
+    }
+
+    [Fact]
+    public async Task ProofreadHotkey_QueuesProofreadRequestForCapturedSelection()
+    {
+        var translation = new FakeTranslationCoordinator();
+        using var coordinator = new HotkeyCoordinator(
+            new FakeKeyboardHook(),
+            new RecordingTextTransactionService("helo"),
+            new FakeSettingsService(),
+            new FakeKeyboardLayoutManager(),
+            new LayoutConverter(),
+            new TextTransformer(),
+            new TransliterationService(),
+            new NumberToTextConverter(),
+            new NullLogger(),
+            new RecordingActiveWindowProvider(),
+            new NullSoundService(),
+            translation,
+            new NullTranslatorWindowProvider());
+
+        await coordinator.ExecuteActionAsync(HotkeyAction.Proofread);
+
+        Assert.Equal("helo", translation.LastProofreadText);
+    }
+
     private static HotkeyCoordinator CreateCoordinator(
         ITextTransactionService transaction,
         IActiveWindowProvider activeWindow) => new(
@@ -1200,8 +1285,67 @@ public class UIAutomationTests
 
     private sealed class FakeTranslationCoordinator : ITranslationCoordinator
     {
+        public string? LastProofreadText { get; private set; }
         public ValueTask<bool> QueueTranslationAsync(TextSelection selection, string targetLanguage, string sourceLanguage = "auto", CancellationToken cancellationToken = default) => ValueTask.FromResult(true);
+        public ValueTask<bool> QueueProofreadAsync(TextSelection selection, string languageCode = "auto", CancellationToken cancellationToken = default)
+        {
+            LastProofreadText = selection.Text;
+            return ValueTask.FromResult(true);
+        }
         public void Dispose() { }
+    }
+
+    private sealed class AutoSelectPaletteProvider(HotkeyAction actionToChoose) : IQuickActionPaletteProvider
+    {
+        public int ShowCount { get; private set; }
+        public void ShowPalette(Action<HotkeyAction> onActionSelected)
+        {
+            ShowCount++;
+            onActionSelected(actionToChoose);
+        }
+    }
+
+    private sealed class AllowTargetGuard : ITextTargetGuard
+    {
+        public Task<bool> CanModifyAsync(ActiveWindowContext context, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+    }
+
+    private sealed class FakePlainPasteClipboardService(string text) : IClipboardService
+    {
+        public List<string> SetTexts { get; } = [];
+        public bool SnapshotRestored { get; private set; }
+        public Task<IClipboardSnapshot> CaptureAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IClipboardSnapshot>(new DummySnapshot());
+        public Task RestoreAsync(IClipboardSnapshot snapshot, CancellationToken cancellationToken = default)
+        {
+            SnapshotRestored = true;
+            return Task.CompletedTask;
+        }
+        public Task<string?> ReadTextAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(text);
+        public Task SetTextAsync(string value, CancellationToken cancellationToken = default)
+        {
+            SetTexts.Add(value);
+            return Task.CompletedTask;
+        }
+        public uint GetSequenceNumber() => 1;
+        public void Dispose() { }
+        private sealed class DummySnapshot : IClipboardSnapshot { public void Dispose() { } }
+    }
+
+    private sealed class RecordingHotkeyInputInjector : IInputInjector
+    {
+        public List<string> KeyCombinations { get; } = [];
+        public Task SendKeyCombinationAsync(bool ctrl, bool alt, bool shift, string key)
+        {
+            KeyCombinations.Add($"{(ctrl ? "Ctrl+" : "")}{(alt ? "Alt+" : "")}{(shift ? "Shift+" : "")}{key}");
+            return Task.CompletedTask;
+        }
+        public Task SendBackspacesAsync(int count) => Task.CompletedTask;
+        public Task SendTextAsync(string text) => Task.CompletedTask;
+        public Task SelectWordLeftAsync() => Task.CompletedTask;
+        public Task WaitForModifiersReleaseAsync(int timeoutMs = 2000) => Task.CompletedTask;
     }
 
     private sealed class RejectingTranslationCoordinator : ITranslationCoordinator

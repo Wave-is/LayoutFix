@@ -62,6 +62,8 @@ public static class DiagnosticsReportBuilder
         Append(report, "OfflineTranslationEnabled", settings.UseOfflineTranslation.ToString(CultureInfo.InvariantCulture));
         Append(report, "OfflineModel", KnownOfflineModel(settings.OfflineModelType));
         Append(report, "OnlineTranslationEnabled", settings.OnlineTranslationEnabled.ToString(CultureInfo.InvariantCulture));
+        Append(report, "OnlineTranslationProvider", KnownOnlineProvider(settings.OnlineTranslationProvider));
+        Append(report, "TranslationGlossaryCount", Count(settings.TranslationGlossary));
         Append(report, "TranslationHistoryEnabled", settings.TranslationHistoryEnabled.ToString(CultureInfo.InvariantCulture));
         Append(report, "DiagnosticNotificationsEnabled", settings.NotificationsEnabled.ToString(CultureInfo.InvariantCulture));
         Append(report, "LoggingEnabled", settings.LoggingEnabled.ToString(CultureInfo.InvariantCulture));
@@ -87,6 +89,14 @@ public static class DiagnosticsReportBuilder
         "pro" => "pro",
         "alma" => "alma",
         _ => "custom-or-unknown"
+    };
+
+    private static string KnownOnlineProvider(string? value) => value?.ToLowerInvariant() switch
+    {
+        "deepl" => "deepl",
+        "libretranslate" => "libretranslate",
+        "openai-compatible" => "openai-compatible",
+        _ => "google"
     };
 
     private static string MonitorScaleMode(DiagnosticsCompatibilitySnapshot compatibility)

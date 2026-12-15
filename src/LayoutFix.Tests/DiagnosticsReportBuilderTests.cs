@@ -70,6 +70,9 @@ public class DiagnosticsReportBuilderTests
             AutoConversionBlacklistedProcesses = [secret],
             UserExceptions = [secret],
             UserAutocorrect = new Dictionary<string, string> { [secret] = secret },
+            TranslationGlossary = new Dictionary<string, string> { [secret] = secret },
+            OnlineTranslationProvider = "deepl",
+            CustomTranslationEndpoint = $@"https://internal.example/{secret}",
             OfflineModelType = secret,
             ProfileSyncDirectory = $@"C:\Users\Someone\{secret}"
         };
@@ -78,7 +81,10 @@ public class DiagnosticsReportBuilderTests
 
         Assert.DoesNotContain(secret, report, StringComparison.Ordinal);
         Assert.DoesNotContain("C:\\Users", report, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("internal.example", report, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("ProfileSyncConfigured=True", report);
+        Assert.Contains("OnlineTranslationProvider=deepl", report);
+        Assert.Contains("TranslationGlossaryCount=1", report);
         Assert.Contains("GlobalProcessExclusions=1", report);
         Assert.Contains("AutoCorrectionProcessExclusions=1", report);
         Assert.Contains("UserWordExceptions=1", report);

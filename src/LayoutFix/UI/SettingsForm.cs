@@ -1133,7 +1133,7 @@ public class SettingsForm : Form
             Dock = DockStyle.Top,
             AutoSize = true,
             ColumnCount = 7,
-            RowCount = 10,
+            RowCount = 12,
             CellBorderStyle = TableLayoutPanelCellBorderStyle.Single,
             Padding = new Padding(0, 10, 0, 0)
         };
@@ -1181,6 +1181,8 @@ public class SettingsForm : Form
         AddTlpRow(tlp, 7, "Translate3", _locService.GetString("Settings_TranslateLang3", "Translate to Lang 3"), "Ctrl+Alt+T", "", "");
         AddTlpRow(tlp, 8, "OpenTranslator", _locService.GetString("Settings_OpenTranslator", "Open Translator"), "Ctrl+Alt+Space", "", "");
         AddTlpRow(tlp, 9, "Undo", _locService.GetString("Settings_UndoAutoCorrection", "Undo last auto-correction"), "Ctrl+Shift+Backspace", "", "");
+        AddTlpRow(tlp, 10, "QuickActionPalette", _locService.GetString("Settings_QuickActionPalette", "Quick Action Palette"), "Ctrl+Alt+A", "", "");
+        AddTlpRow(tlp, 11, "Proofread", _locService.GetString("Settings_Proofread", "Proofread & fix grammar (Selected)"), "Ctrl+Alt+R", "", "");
 
         tlp.ResumeLayout(false);
         tlp.PerformLayout();
@@ -1770,8 +1772,22 @@ public class SettingsForm : Form
             _lstUserExceptions.EndUpdate();
         }
 
+        var snippetHint = new Label
+        {
+            Text = _locService.GetString(
+                "Settings_SnippetHint",
+                "Supports \\n newlines and {date}, {time}, {datetime}, {clipboard}"),
+            Dock = DockStyle.Top,
+            AutoSize = false,
+            Height = 20,
+            ForeColor = Color.Gray,
+            Font = new Font("Segoe UI", 8.5F),
+            Padding = new Padding(0, 2, 0, 2)
+        };
+
         autocorrectPanel.Controls.Add(_lstUserAutocorrect);
         autocorrectPanel.Controls.Add(removeReplacement);
+        autocorrectPanel.Controls.Add(snippetHint);
         autocorrectPanel.Controls.Add(autocorrectAddPanel);
         autocorrectGroup.Controls.Add(autocorrectPanel);
 
@@ -2500,7 +2516,357 @@ public class SettingsForm : Form
             v => { _currentSettings.TranslateLang3 = v; SaveSettings(); },
             "Translation.Language3"));
 
+        AddStackRow(stack, CreateOnlineProviderSection(), 8);
+        AddStackRow(stack, CreateGlossarySection(), 8);
+
         _tabTranslate.Controls.Add(viewport);
+    }
+
+    private Panel CreateOnlineProviderSection()
+    {
+        var panel = new Panel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(0, 128),
+            Margin = new Padding(0, 6, 0, 4),
+            Padding = new Padding(0, 6, 0, 4),
+            AccessibleName = "Translation.ProviderSection"
+        };
+
+        var stack = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+        var providerRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 6),
+            Padding = Padding.Empty
+        };
+
+        var lblProvider = new Label
+        {
+            Text = _locService.GetString("Settings_OnlineProvider", "Online provider:"),
+            ForeColor = _textColor,
+            Font = new Font("Segoe UI", 10F),
+            AutoSize = true,
+            Margin = new Padding(0, 7, 10, 4)
+        };
+        providerRow.Controls.Add(lblProvider);
+
+        var providerButtons = new List<(string Id, Button Button)>();
+        var txtEndpoint = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(8, 5, 8, 5),
+            BackColor = _sidebarColor,
+            ForeColor = _textColor,
+            Text = _currentSettings.CustomTranslationEndpoint,
+            PlaceholderText = "http://127.0.0.1:11434/v1/chat/completions",
+            AccessibleName = "Translation.CustomEndpoint"
+        };
+        var txtModel = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(8, 5, 8, 5),
+            BackColor = _sidebarColor,
+            ForeColor = _textColor,
+            Text = _currentSettings.CustomTranslationModel,
+            PlaceholderText = "qwen2.5:3b",
+            AccessibleName = "Translation.CustomModel"
+        };
+
+        var customRow = new TableLayoutPanel
+        {
+            Height = 38,
+            MinimumSize = new Size(0, 38),
+            ColumnCount = 5,
+            RowCount = 1,
+            Margin = new Padding(0, 2, 0, 0),
+            Padding = Padding.Empty,
+            AccessibleName = "Translation.CustomProviderRow"
+        };
+        customRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        customRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62F));
+        customRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        customRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38F));
+        customRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var lblEndpoint = new Label
+        {
+            Text = _locService.GetString("Settings_CustomEndpoint", "Endpoint URL"),
+            ForeColor = _textColor,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Margin = Padding.Empty
+        };
+        var lblModel = new Label
+        {
+            Text = _locService.GetString("Settings_CustomModel", "Model name"),
+            ForeColor = _textColor,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(4, 0, 0, 0)
+        };
+        var btnSaveCustom = new Button
+        {
+            Text = _locService.GetString("Settings_Save", "Save"),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowOnly,
+            MinimumSize = new Size(88, 30),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = _sidebarColor,
+            ForeColor = _textColor,
+            Padding = new Padding(10, 2, 10, 2),
+            Margin = new Padding(4, 3, 0, 3),
+            Anchor = AnchorStyles.None,
+            AccessibleName = "Translation.SaveProviderConfig"
+        };
+        customRow.Controls.Add(lblEndpoint, 0, 0);
+        customRow.Controls.Add(txtEndpoint, 1, 0);
+        customRow.Controls.Add(lblModel, 2, 0);
+        customRow.Controls.Add(txtModel, 3, 0);
+        customRow.Controls.Add(btnSaveCustom, 4, 0);
+
+        void RefreshProviderSelection()
+        {
+            var active = (_currentSettings.OnlineTranslationProvider ?? "google").ToLowerInvariant();
+            foreach (var (id, button) in providerButtons)
+            {
+                var isSelected = string.Equals(id, active, StringComparison.OrdinalIgnoreCase);
+                button.BackColor = isSelected ? _accentColor : _sidebarColor;
+                button.ForeColor = isSelected ? Color.White : _textColor;
+            }
+
+            var needsEndpoint = active is "libretranslate" or "openai-compatible";
+            var needsModel = active == "openai-compatible";
+            txtEndpoint.Enabled = needsEndpoint;
+            txtModel.Enabled = needsModel;
+            txtEndpoint.PlaceholderText = active == "libretranslate"
+                ? "http://127.0.0.1:5000/translate"
+                : "http://127.0.0.1:11434/v1/chat/completions";
+        }
+
+        void AddProviderPill(string id, string labelKey, string fallbackLabel, string accessibleName)
+        {
+            var btn = new Button
+            {
+                Text = _locService.GetString(labelKey, fallbackLabel),
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowOnly,
+                MinimumSize = new Size(88, 30),
+                FlatStyle = FlatStyle.Flat,
+                Padding = new Padding(10, 2, 10, 2),
+                Margin = new Padding(0, 2, 8, 2),
+                AccessibleName = accessibleName
+            };
+            btn.FlatAppearance.BorderColor = Color.FromArgb(90, 90, 96);
+            btn.Click += (_, _) =>
+            {
+                _currentSettings.OnlineTranslationProvider = id;
+                SaveSettings();
+                RefreshProviderSelection();
+            };
+            providerButtons.Add((id, btn));
+            providerRow.Controls.Add(btn);
+        }
+
+        AddProviderPill("google", "Settings_ProviderGoogle", "Google", "Translation.Provider.Google");
+        AddProviderPill("deepl", "Settings_ProviderDeepL", "DeepL", "Translation.Provider.DeepL");
+        AddProviderPill("libretranslate", "Settings_ProviderLibreTranslate", "LibreTranslate", "Translation.Provider.LibreTranslate");
+        AddProviderPill("openai-compatible", "Settings_ProviderOpenAi", "Ollama / OpenAI", "Translation.Provider.OpenAi");
+
+        btnSaveCustom.Click += (_, _) =>
+        {
+            var rawEndpoint = txtEndpoint.Text.Trim();
+            if (!string.IsNullOrEmpty(rawEndpoint) &&
+                (!Uri.TryCreate(rawEndpoint, UriKind.Absolute, out var uri) ||
+                 (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
+            {
+                MessageBox.Show(
+                    this,
+                    _locService.GetString("Settings_ProviderInvalidEndpoint", "Enter a valid HTTP or HTTPS endpoint URL."),
+                    "LayoutFix",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            _currentSettings.CustomTranslationEndpoint = rawEndpoint;
+            _currentSettings.CustomTranslationModel = txtModel.Text.Trim();
+            SaveSettings();
+        };
+
+        RefreshProviderSelection();
+        AddStackRow(stack, providerRow, 2);
+        AddStackRow(stack, customRow, 0);
+        panel.Controls.Add(stack);
+        return panel;
+    }
+
+    private Panel CreateGlossarySection()
+    {
+        var panel = new Panel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(0, 185),
+            Margin = new Padding(0, 6, 0, 8),
+            Padding = Padding.Empty,
+            AccessibleName = "Translation.GlossarySection"
+        };
+
+        var stack = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+        var lblTitle = new Label
+        {
+            Text = _locService.GetString("Settings_GlossaryTitle", "Translation glossary (term → translation)"),
+            ForeColor = _textColor,
+            Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 6)
+        };
+
+        var addRow = new TableLayoutPanel
+        {
+            Height = 38,
+            MinimumSize = new Size(0, 38),
+            ColumnCount = 4,
+            RowCount = 1,
+            Margin = new Padding(0, 0, 0, 6),
+            Padding = Padding.Empty
+        };
+        addRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        addRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        addRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        addRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var txtSource = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 5, 8, 5),
+            BackColor = _sidebarColor,
+            ForeColor = _textColor,
+            PlaceholderText = _locService.GetString("Settings_GlossarySourcePlaceholder", "Source term"),
+            AccessibleName = "Translation.GlossarySource"
+        };
+        var txtTarget = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 5, 8, 5),
+            BackColor = _sidebarColor,
+            ForeColor = _textColor,
+            PlaceholderText = _locService.GetString("Settings_GlossaryTargetPlaceholder", "Forced translation"),
+            AccessibleName = "Translation.GlossaryTarget"
+        };
+        var btnAdd = new Button
+        {
+            Text = _locService.GetString("Settings_Add", "Add"),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowOnly,
+            MinimumSize = new Size(88, 30),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = _accentColor,
+            ForeColor = Color.White,
+            Padding = new Padding(10, 2, 10, 2),
+            Margin = new Padding(0, 3, 6, 3),
+            AccessibleName = "Translation.GlossaryAdd"
+        };
+        btnAdd.FlatAppearance.BorderSize = 0;
+
+        var btnRemove = new Button
+        {
+            Text = _locService.GetString("Settings_Remove", "Remove"),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowOnly,
+            MinimumSize = new Size(92, 30),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = _sidebarColor,
+            ForeColor = _textColor,
+            Padding = new Padding(10, 2, 10, 2),
+            Margin = new Padding(0, 3, 0, 3),
+            AccessibleName = "Translation.GlossaryRemove"
+        };
+
+        var lstGlossary = new ListBox
+        {
+            Dock = DockStyle.Fill,
+            Height = 96,
+            MinimumSize = new Size(0, 96),
+            BackColor = _sidebarColor,
+            ForeColor = _textColor,
+            BorderStyle = BorderStyle.FixedSingle,
+            AccessibleName = "Translation.GlossaryList"
+        };
+
+        void RefreshGlossary()
+        {
+            lstGlossary.BeginUpdate();
+            lstGlossary.Items.Clear();
+            foreach (var pair in _currentSettings.TranslationGlossary.OrderBy(p => p.Key, StringComparer.CurrentCultureIgnoreCase))
+                lstGlossary.Items.Add($"{pair.Key} → {pair.Value}");
+            lstGlossary.EndUpdate();
+        }
+
+        btnAdd.Click += (_, _) =>
+        {
+            var source = txtSource.Text.Trim();
+            var target = txtTarget.Text.Trim();
+            if (source.Length == 0 || target.Length == 0)
+                return;
+
+            _currentSettings.TranslationGlossary[source] = target;
+            txtSource.Clear();
+            txtTarget.Clear();
+            RefreshGlossary();
+            SaveSettings();
+        };
+
+        btnRemove.Click += (_, _) =>
+        {
+            if (lstGlossary.SelectedItem is not string entry)
+                return;
+
+            var sep = entry.IndexOf(" → ", StringComparison.Ordinal);
+            if (sep <= 0) return;
+            var key = entry[..sep];
+            if (_currentSettings.TranslationGlossary.Remove(key))
+            {
+                RefreshGlossary();
+                SaveSettings();
+            }
+        };
+
+        RefreshGlossary();
+        addRow.Controls.Add(txtSource, 0, 0);
+        addRow.Controls.Add(txtTarget, 1, 0);
+        addRow.Controls.Add(btnAdd, 2, 0);
+        addRow.Controls.Add(btnRemove, 3, 0);
+
+        AddStackRow(stack, lblTitle, 2);
+        AddStackRow(stack, addRow, 2);
+        AddStackRow(stack, lstGlossary, 0);
+        panel.Controls.Add(stack);
+        return panel;
     }
 
     private TableLayoutPanel CreateLanguageDropdown(

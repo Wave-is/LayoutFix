@@ -58,5 +58,15 @@ public enum HotkeyAction
     Translate1,
     Translate2,
     Translate3,
-    OpenTranslator
+    OpenTranslator,
+
+    /// <summary>
+    /// Opens the quick action command palette.
+    /// </summary>
+    QuickActionPalette,
+
+    /// <summary>
+    /// Proofreads or improves grammar/spelling of the selected text.
+    /// </summary>
+    Proofread
 }

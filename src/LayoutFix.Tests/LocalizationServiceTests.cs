@@ -86,6 +86,13 @@ public class LocalizationServiceTests
         Assert.NotEqual("missing", service.GetString("Tray_TooltipPaused", "missing"));
         Assert.NotEqual("missing", service.GetString("Onboarding_Title", "missing"));
         Assert.NotEqual("missing", service.GetString("Onboarding_TryConvert", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_QuickActionPalette", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_Proofread", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_SnippetHint", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_OnlineProvider", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_GlossaryTitle", "missing"));
+        Assert.NotEqual("missing", service.GetString("Translator_Proofread", "missing"));
+        Assert.NotEqual("missing", service.GetString("Palette_Proofread", "missing"));
     }
 
     [Fact]

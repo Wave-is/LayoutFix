@@ -68,6 +68,10 @@ public class HotkeyCoordinator : IHotkeyCoordinator
     private readonly IPopupService? _popupService;
     private readonly IDictionaryAnalyzer? _dictionaryAnalyzer;
     private readonly SessionStatsService? _sessionStats;
+    private readonly IClipboardService? _clipboardService;
+    private readonly IInputInjector? _inputInjector;
+    private readonly ITextTargetGuard? _textTargetGuard;
+    private readonly IQuickActionPaletteProvider? _quickActionPaletteProvider;
 
     public HotkeyCoordinator(
         IKeyboardHook keyboardHook,
@@ -87,7 +91,11 @@ public class HotkeyCoordinator : IHotkeyCoordinator
         IPopupService? popupService = null,
         IDictionaryAnalyzer? dictionaryAnalyzer = null,
         TimeSpan? actionTimeout = null,
-        SessionStatsService? sessionStats = null)
+        SessionStatsService? sessionStats = null,
+        IClipboardService? clipboardService = null,
+        IInputInjector? inputInjector = null,
+        ITextTargetGuard? textTargetGuard = null,
+        IQuickActionPaletteProvider? quickActionPaletteProvider = null)
     {
         _keyboardHook = keyboardHook;
         _textTransactionService = textTransactionService;
@@ -106,6 +114,10 @@ public class HotkeyCoordinator : IHotkeyCoordinator
         _popupService = popupService;
         _dictionaryAnalyzer = dictionaryAnalyzer;
         _sessionStats = sessionStats;
+        _clipboardService = clipboardService;
+        _inputInjector = inputInjector;
+        _textTargetGuard = textTargetGuard;
+        _quickActionPaletteProvider = quickActionPaletteProvider;
         _actionTimeout = actionTimeout ?? DefaultActionTimeout;
         if (_actionTimeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(actionTimeout));
@@ -470,6 +482,26 @@ public class HotkeyCoordinator : IHotkeyCoordinator
                 return;
             }
 
+            if (action == HotkeyAction.QuickActionPalette)
+            {
+                if (_quickActionPaletteProvider == null)
+                {
+                    _logger.LogWarning("Quick action palette provider is unavailable.");
+                    return;
+                }
+
+                progress.Enter(ActionExecutionStage.TranslatorOpening);
+                _quickActionPaletteProvider.ShowPalette(selectedAction => _ = ExecuteActionAsync(selectedAction));
+                cancellationToken.ThrowIfCancellationRequested();
+                return;
+            }
+
+            if (action == HotkeyAction.PastePlain)
+            {
+                await ExecutePastePlainAsync(cancellationToken, progress);
+                return;
+            }
+
             progress.Enter(ActionExecutionStage.TextCapture);
             var selection = action == HotkeyAction.FixLayoutSelected
                 ? await _textTransactionService.CaptureExplicitCorrectionAsync(cancellationToken)
@@ -497,6 +529,33 @@ public class HotkeyCoordinator : IHotkeyCoordinator
             }
 
             var replacementSucceeded = false;
+            if (action == HotkeyAction.Proofread)
+            {
+                progress.Enter(ActionExecutionStage.TranslationQueue);
+                var accepted = await _translationCoordinator.QueueProofreadAsync(
+                    selection,
+                    languageCode: "auto",
+                    cancellationToken: cancellationToken);
+                pendingFallbackSelection = null;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (accepted)
+                {
+                    _logger.LogInfo("Proofreading request queued.");
+                }
+                else
+                {
+                    _logger.LogWarning(
+                        $"DiagnosticCode: {TranslationBusyDiagnosticCode}; Action: {action}; " +
+                        "Stage: TranslationQueue; Outcome: proofread request rejected.");
+                    _popupService?.ShowStatus(
+                        WithDiagnosticCode(
+                            "The translation queue is busy. Try again after the current request finishes.",
+                            TranslationBusyDiagnosticCode),
+                        isError: true);
+                }
+                return;
+            }
+
             if (action == HotkeyAction.Translate1 || action == HotkeyAction.Translate2 || action == HotkeyAction.Translate3)
             {
                 string targetLang = action switch
@@ -660,6 +719,72 @@ public class HotkeyCoordinator : IHotkeyCoordinator
                     "LayoutFix could not complete the requested action.",
                     FailedDiagnosticCode),
                 isError: true);
+        }
+    }
+
+    private async Task ExecutePastePlainAsync(
+        CancellationToken cancellationToken,
+        ActionExecutionProgress progress)
+    {
+        if (_clipboardService == null || _inputInjector == null)
+        {
+            _logger.LogWarning("PastePlain is unavailable because clipboard or input services are not configured.");
+            return;
+        }
+
+        progress.Enter(ActionExecutionStage.PolicyCheck);
+        var targetWindow = _activeWindowProvider.CaptureActiveWindow();
+        if (_textTargetGuard != null &&
+            !await _textTargetGuard.CanModifyAsync(targetWindow, cancellationToken))
+        {
+            _logger.LogWarning(
+                $"DiagnosticCode: {BlockedDiagnosticCode}; Action: {HotkeyAction.PastePlain}; " +
+                "Outcome: blocked by target guard.");
+            _popupService?.ShowStatus(WithDiagnosticCode(
+                "LayoutFix cannot paste into a protected or read-only field.",
+                BlockedDiagnosticCode));
+            return;
+        }
+
+        progress.Enter(ActionExecutionStage.TextCapture);
+        var plainText = await _clipboardService.ReadTextAsync(cancellationToken);
+        if (string.IsNullOrEmpty(plainText))
+        {
+            _popupService?.ShowStatus("Clipboard does not contain plain text.");
+            return;
+        }
+
+        using var snapshot = await _clipboardService.CaptureAsync(cancellationToken);
+        try
+        {
+            progress.Enter(ActionExecutionStage.TextReplacement);
+            await _clipboardService.SetTextAsync(plainText, cancellationToken);
+            await _inputInjector.WaitForModifiersReleaseAsync(500);
+            if (!_activeWindowProvider.IsSameActiveWindow(targetWindow))
+            {
+                _logger.LogWarning("PastePlain cancelled because active window changed.");
+                return;
+            }
+
+            await _inputInjector.SendKeyCombinationAsync(true, false, false, "v");
+            await Task.Delay(60, CancellationToken.None);
+            _sessionStats?.RecordManualCorrection();
+            if (_settingsService.Current.SoundEnabled)
+            {
+                progress.Enter(ActionExecutionStage.Feedback);
+                _soundService.PlaySwitchSound();
+            }
+        }
+        finally
+        {
+            try
+            {
+                await _clipboardService.RestoreAsync(snapshot, CancellationToken.None);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogError("PastePlain clipboard restore failed", exception);
+            }
         }
     }
 

@@ -9,4 +9,10 @@ public interface ITranslationCoordinator : IDisposable
         string targetLanguage,
         string sourceLanguage = "auto",
         CancellationToken cancellationToken = default);
+
+    ValueTask<bool> QueueProofreadAsync(
+        TextSelection selection,
+        string languageCode = "auto",
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(false);
 }
