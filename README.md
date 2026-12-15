@@ -1,6 +1,6 @@
 <div align="center">
   <img src="assets/logo.png" alt="LayoutFix Logo" width="128" />
-  <h1>LayoutFix v1.0.35</h1>
+  <h1>LayoutFix v1.1.0</h1>
   <p><b>A safety-first Windows keyboard-layout fixer and text translator.</b></p>
   <p>
     <a href="#english">English</a> •
@@ -25,10 +25,10 @@ A lightweight, powerful Windows background utility designed to solve common typi
 - **Online or Offline Translation**: Translate selected text through the online provider or an optional local Qwen/Qwen2.5 or ALMA model.
   Validated offline targets are EN/RU/FR/ES for Light, EN/RU/UK/FR/ES for Balanced, and EN/RU/UK/DE/FR/ES for ALMA. Guarded offline output preserves standalone numbers, dates, times, percentages, and explicit EN/RU/UK negation. Balanced additionally preserves technical identifiers, nested lists, fenced code, Markdown tables, and link destinations; both senior models prove controlled single-name transliteration, Balanced also passes the multi-identity Olivia/Lucas/Madrid case, and ALMA proves long text and another multi-name identity case. Both senior models pass DE/FR/ES→EN control cases. Targets or combinations that have not passed the quality gate are rejected instead of inserting mixed-language, substituted-name, grammatically known-bad, incomplete, or structurally damaged output; online translation remains available when explicitly enabled.
   The proper-name guard also recognizes conservative `th→т`, `j→дж`, and `x→кс` phonetic equivalents while continuing to reject culturally substituted names; the current Balanced model safely rejects weak Theodore/Jennifer candidates instead of inserting them.
-- **Text Manipulation Hotkeys**: Instantly switch the layout of highlighted text, or toggle its case (UPPERCASE, lowercase, Title Case) with a hotkey.
-- **Two-level App Exceptions**: Globally disable every LayoutFix action in selected processes, or disable only automatic correction while keeping manual hotkeys available. The automatic-only list can restore the built-in IDE, terminal, remote-desktop, and Adobe safety defaults with one click.
-- **Custom Dictionary and Replacements**: Keep abbreviations unchanged and define explicit `typed → replacement` pairs.
-- **Native UI**: Dark/Light theme support with fully localized core Settings flows in English, Russian, and Ukrainian.
+- **Text Manipulation Hotkeys & Quick Action Palette**: Press `Ctrl+Alt+A` to open the Quick Action Palette (Fix Layout, Change Case, Transliterate, Number to Text, Paste Plain Text, Translate, Proofread), or use direct global hotkeys.
+- **Smart Caps Lock, Layout Punctuation & Sliding Context**: Automatically fixes accidental Caps Lock (`hELLO` → `Hello`, `gHBDTN` → `Привет`), layout-mapped punctuation (`hj,jn` → `робот`, `[jhjij` → `хорошо`), and RU/UK tie-breaking via a 2-word in-memory context window.
+- **Windows 11 UX & Controls**: Modern tray flyout with 1-click active-app mode (`All` / `Manual` / `Off`), quick 15m/1h pause, private session counters, optional floating Caret Language Pill, optional Undo HUD bar, visual hotkey key-caps, live settings search, and an interactive setup wizard.
+- **Custom Dictionary, Snippets, Sync & Multi-Provider AI**: Supports multiline custom snippets (`\n`, `{date}`, `{time}`, `{datetime}`, `{clipboard}`), a Translation Glossary, folder/JSON profile sync, isolated offline proofreading (`Light`/`Balanced` Qwen models), and optional DeepL, LibreTranslate, or local OpenAI-compatible (Ollama / LM Studio) endpoints alongside Google Cloud Translation v2.
 - **Verified GitHub updates**: LayoutFix checks the latest stable GitHub release in the background, downloads the matching installer or portable package, verifies its SHA-256 digest and version, and prepares it without interrupting your work. Apply it with the small update action in the tray/About page, or let LayoutFix install it on the next launch.
 
 ### Safety and privacy
@@ -50,7 +50,7 @@ A lightweight, powerful Windows background utility designed to solve common typi
 
 The first updater-enabled release must be installed manually over an older build. After that one-time bootstrap, future stable releases can be downloaded and applied inside LayoutFix.
 
-> **Unsigned installer notice:** the v1.0.35 installer is intentionally distributed without an Authenticode signature, so Windows SmartScreen may show an unknown-publisher warning. Install it only after verifying the checksum. Automatic correction remains disabled by default.
+> **Unsigned installer notice:** the v1.1.0 installer is intentionally distributed without an Authenticode signature, so Windows SmartScreen may show an unknown-publisher warning. Install it only after verifying the checksum. Automatic correction remains disabled by default.
 
 ---
 
@@ -66,10 +66,10 @@ The first updater-enabled release must be installed manually over an older build
 - **Онлайн- и офлайн-перевод**: Выделите текст и нажмите хоткей. Можно использовать сетевой перевод или скачать локальную модель Qwen/Qwen2.5 либо ALMA; безопасный режим локальной модели по умолчанию работает на CPU.
   Проверенные офлайн-языки назначения: EN/RU/FR/ES для Light, EN/RU/UK/FR/ES для Balanced и EN/RU/UK/DE/FR/ES для ALMA. Guard офлайн-результата точно сохраняет отдельные числа, даты, время, проценты и явное EN/RU/UK-отрицание. Balanced дополнительно сохраняет технические идентификаторы, вложенные списки, fenced code, Markdown-таблицы и адреса ссылок; обе старшие модели подтверждены для контролируемой транслитерации одиночного имени, Balanced также проходит multi-identity кейс Olivia/Lucas/Madrid, а ALMA — длинные тексты и другой кейс с несколькими именами. Обе старшие модели проходят DE/FR/ES→EN. Непроверенные или слабые сочетания отклоняются, а не вставляют смешанный, подменяющий имя, грамматически известный как ошибочный, неполный или структурно повреждённый результат; при явном включении остаётся доступен онлайн-перевод.
   Guard имён также распознаёт консервативные фонетические соответствия `th→т`, `j→дж` и `x→кс`, продолжая отклонять культурную подмену имени; слабые реальные варианты Theodore/Jennifer текущая Balanced-модель безопасно отклоняет, а не вставляет.
-- **Хоткеи для текста**: Выделите абракадабру и смените ее раскладку одним нажатием. Или поменяйте регистр (ЗАГЛАВНЫЕ, строчные).
-- **Два уровня исключений программ**: Можно полностью отключить LayoutFix в выбранных процессах либо запретить только автоисправление, сохранив ручные хоткеи. Встроенный безопасный набор для IDE, терминалов, удалённого рабочего стола и Adobe восстанавливается одной кнопкой.
-- **Словарь и свои автозамены**: Добавляйте слова-исключения и пары `что введено → на что заменить`.
-- **Нативный интерфейс**: Красивая темная и светлая тема под стиль Windows 11.
+- **Хоткеи и палитра быстрых действий**: Нажмите `Ctrl+Alt+A`, чтобы открыть Quick Action Palette (исправление раскладки, регистр, транслитерация, число прописью, вставка без форматирования, перевод, корректура), либо используйте прямые глобальные клавиши.
+- **Smart Caps Lock, буквы на пунктуации и контекст 1–2 слов**: Автоисправление случайного Caps Lock (`hELLO` → `Hello`, `gHBDTN` → `Привет`), слов с буквами на клавишах пунктуации (`hj,jn` → `робот`, `[jhjij` → `хорошо`) и разрешение спорных слов RU/UK по короткому окну в памяти.
+- **Интерфейс в стиле Windows 11**: Современный Flyout в трее (быстрое переключение режима активного приложения, пауза 15 мин / 1 ч, приватная статистика сессии), опциональный индикатор раскладки у каретки (Caret Pill), мини-панель быстрого отката, key-cap бейджи хоткеев, поиск по настройкам и мастер первого запуска.
+- **Словарь, сниппеты, синхронизация и новые AI-провайдеры**: Многострочные сниппеты (`\n`, `{date}`, `{time}`, `{datetime}`, `{clipboard}`), глоссарий перевода, синхронизация профиля через папку или JSON, локальная корректура текста и опциональная поддержка DeepL, LibreTranslate и локальных OpenAI-совместимых моделей (Ollama / LM Studio) в дополнение к Google Cloud Translation v2.
 - **Проверенные обновления с GitHub**: LayoutFix в фоне проверяет последний стабильный GitHub-релиз, скачивает подходящий установщик или portable-пакет, сверяет SHA-256 и версию и готовит обновление, не мешая работе. Применить его можно маленькой кнопкой в трее/«О программе» либо автоматически при следующем запуске.
 
 ### Безопасность и приватность
@@ -91,7 +91,7 @@ The first updater-enabled release must be installed manually over an older build
 
 Первую версию со встроенным обновлятором нужно один раз установить вручную поверх старой. После этого следующие стабильные релизы можно скачивать и применять прямо внутри LayoutFix.
 
-> **Неподписанный установщик:** v1.0.35 намеренно распространяется без подписи Authenticode, поэтому Windows SmartScreen может показать предупреждение о неизвестном издателе. Устанавливайте его только после проверки контрольной суммы. Автоисправление по умолчанию выключено.
+> **Неподписанный установщик:** v1.1.0 намеренно распространяется без подписи Authenticode, поэтому Windows SmartScreen может показать предупреждение о неизвестном издателе. Устанавливайте его только после проверки контрольной суммы. Автоисправление по умолчанию выключено.
 
 ---
 
@@ -107,10 +107,10 @@ The first updater-enabled release must be installed manually over an older build
 - **Онлайн- та офлайн-переклад**: Виділіть текст і натисніть хоткей. Можна використовувати мережевий переклад або локальні моделі Qwen/Qwen2.5 чи ALMA.
   Перевірені офлайн-мови призначення: EN/RU/FR/ES для Light, EN/RU/UK/FR/ES для Balanced і EN/RU/UK/DE/FR/ES для ALMA. Guard офлайн-результату точно зберігає окремі числа, дати, час, відсотки та явне EN/RU/UK-заперечення. Balanced додатково зберігає технічні ідентифікатори, вкладені списки, fenced code, Markdown-таблиці та адреси посилань; обидві старші моделі підтверджені для контрольованої транслітерації одного імені, Balanced також проходить multi-identity кейс Olivia/Lucas/Madrid, а ALMA — довгі тексти й інший кейс із кількома іменами. Обидві старші моделі проходять DE/FR/ES→EN. Неперевірені або слабкі комбінації відхиляються, а не вставляють змішаний, такий, що підміняє ім'я, граматично відомий як помилковий, неповний чи структурно пошкоджений результат; за явного ввімкнення залишається доступним онлайн-переклад.
   Guard імен також розпізнає консервативні фонетичні відповідності `th→т`, `j→дж` і `x→кс`, водночас відхиляючи культурну підміну імені; слабкі реальні варіанти Theodore/Jennifer поточна Balanced-модель безпечно відхиляє, а не вставляє.
-- **Гарячі клавіші для тексту**: Виділіть текст і змініть його розкладку або регістр (ВЕЛИКІ, малі літери) в один клік.
-- **Два рівні винятків програм**: Можна повністю вимкнути LayoutFix у вибраних процесах або заборонити лише автовиправлення, зберігши ручні гарячі клавіші. Вбудований безпечний набір для IDE, терміналів, віддаленого робочого столу й Adobe відновлюється однією кнопкою.
-- **Словник і власні автозаміни**: Додавайте слова-винятки та пари `введений текст → заміна`.
-- **Сучасний дизайн**: Красива темна та світла тема в стилі Windows 11.
+- **Гарячі клавіші та палітра швидких дій**: Натисніть `Ctrl+Alt+A`, щоб відкрити Quick Action Palette (виправлення розкладки, регістр, транслітерація, число прописом, вставка без форматування, переклад, коректура), або користуйтеся прямими гарячими клавішами.
+- **Smart Caps Lock, літери на пунктуації та контекст 1–2 слів**: Автовиправлення випадкового Caps Lock (`hELLO` → `Hello`, `gHBDTN` → `Привет`), слів із літерами на клавішах пунктуації (`hj,jn` → `робот`, `[jhjij` → `хорошо`) та вирішення неоднозначності RU/UK за коротким вікном у пам'яті.
+- **Сучасний інтерфейс Windows 11**: Компактний Flyout у треї (режим активного застосунку в 1 клік, пауза 15 хв / 1 год, приватні лічильники сесії), опційний індикатор розкладки біля каретки (Caret Pill), мініпанель швидкого скасування, візуальні key-cap бейджі, пошук у налаштуваннях і майстер першого запуску.
+- **Словник, сніпети, синхронізація та AI-провайдери**: Багаторядкові сніпети (`\n`, `{date}`, `{time}`, `{datetime}`, `{clipboard}`), глосарій перекладу, синхронізація профілю через папку або JSON, локальна коректура тексту та опційна підтримка DeepL, LibreTranslate і локальних OpenAI-сумісних ендпоїнтів (Ollama / LM Studio) на додачу до Google Cloud Translation v2.
 - **Перевірені оновлення з GitHub**: LayoutFix у фоні перевіряє останній стабільний GitHub-реліз, завантажує відповідний інсталятор або portable-пакет, звіряє SHA-256 і версію та готує оновлення без переривання роботи. Застосувати його можна маленькою кнопкою у треї/«Про програму» або автоматично під час наступного запуску.
 
 ### Безпека та приватність
@@ -130,7 +130,7 @@ The first updater-enabled release must be installed manually over an older build
 
 Першу версію з вбудованим оновлювачем потрібно один раз встановити вручну поверх старої. Після цього наступні стабільні релізи можна завантажувати й застосовувати безпосередньо в LayoutFix.
 
-> **Непідписаний інсталятор:** v1.0.35 навмисно поширюється без підпису Authenticode, тому Windows SmartScreen може показати попередження про невідомого видавця. Встановлюйте його лише після перевірки контрольної суми. Автовиправлення типово вимкнене.
+> **Непідписаний інсталятор:** v1.1.0 навмисно поширюється без підпису Authenticode, тому Windows SmartScreen може показати попередження про невідомого видавця. Встановлюйте його лише після перевірки контрольної суми. Автовиправлення типово вимкнене.
 
 ---
 
