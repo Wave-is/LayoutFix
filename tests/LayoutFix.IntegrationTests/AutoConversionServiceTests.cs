@@ -1131,7 +1131,10 @@ public class AutoConversionServiceTests
         ILoggerService? logger = null,
         ISoundService? soundService = null,
         IKeyboardLayoutManager? layoutManager = null,
-        FakeMouseHook? mouseHook = null) => new(
+        FakeMouseHook? mouseHook = null,
+        SessionStatsService? sessionStats = null,
+        IPopupService? popupService = null,
+        Action? requestUndo = null) => new(
             hook,
             mouseHook ?? new FakeMouseHook(),
             settings ?? CreateSettings(),
@@ -1143,7 +1146,10 @@ public class AutoConversionServiceTests
             soundService ?? new NullSoundService(),
             activeWindow,
             targetGuard,
-            correctionMemory);
+            correctionMemory,
+            sessionStats,
+            popupService,
+            requestUndo);
 
     [Theory]
     [InlineData("hj,jn", "робот")]
@@ -1406,6 +1412,40 @@ public class AutoConversionServiceTests
         await Task.Delay(200);
 
         Assert.Empty(input.SentText);
+    }
+
+    [Fact]
+    public async Task SessionStats_PauseSuppressesAutoCorrectionAndResumeRestoresIt()
+    {
+        var hook = new FakeKeyboardHook();
+        var input = new RecordingInputInjector();
+        var activeWindow = new FakeActiveWindowProvider { LayoutCode = "ru-RU" };
+        var stats = new SessionStatsService();
+        using var service = CreateService(
+            hook,
+            input,
+            activeWindow,
+            new FakeDictionaryAnalyzer(true),
+            sessionStats: stats);
+
+        stats.PauseFor(TimeSpan.FromMinutes(15));
+        hook.Type(("h", "р"), ("e", "у"), ("l", "д"), ("l", "д"), ("o", "щ"));
+        hook.Press("space", " ");
+        await Task.Delay(150);
+
+        Assert.Equal(0, input.BackspaceCount);
+        Assert.Equal(0, stats.AutoCorrectionsCount);
+
+        stats.Resume();
+        hook.Type(("h", "р"), ("e", "у"), ("l", "д"), ("l", "д"), ("o", "щ"));
+        hook.Press("space", " ");
+        await input.CorrectionCompleted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(["hello", " "], input.SentText);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(1);
+        while (DateTime.UtcNow < deadline && stats.AutoCorrectionsCount == 0)
+            await Task.Delay(10);
+        Assert.Equal(1, stats.AutoCorrectionsCount);
     }
 
     private sealed class BlockingModifierInputInjector : IInputInjector

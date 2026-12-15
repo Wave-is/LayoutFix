@@ -73,6 +73,8 @@ public static class DiagnosticsReportBuilder
             report,
             "ProfileSyncConfigured",
             string.IsNullOrWhiteSpace(settings.ProfileSyncDirectory) ? bool.FalseString : bool.TrueString);
+        Append(report, "CaretIndicatorEnabled", settings.CaretIndicatorEnabled.ToString(CultureInfo.InvariantCulture));
+        Append(report, "UndoHudEnabled", settings.AutoCorrectionUndoHudEnabled.ToString(CultureInfo.InvariantCulture));
         return report.ToString();
     }
 

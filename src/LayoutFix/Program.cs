@@ -178,6 +178,17 @@ internal static class Program
                 }
 
                 updateService.StartAutomaticCheck();
+
+                if (!settings.Current.OnboardingCompleted)
+                {
+                    var onboarding = new OnboardingForm(
+                        settings,
+                        autoStart,
+                        services.GetRequiredService<ILocalizationService>(),
+                        services.GetService<ILayoutConverter>(),
+                        services.GetService<IKeyboardLayoutManager>());
+                    onboarding.Show();
+                }
             };
             Application.Idle += startUpdateCheck;
 

@@ -28,6 +28,7 @@ public class SettingsForm : Form
     private readonly ITranslationCredentialStore _translationCredentials;
     private readonly IAppUpdateService? _updateService;
     private readonly IProfileSyncService _profileSyncService;
+    private readonly IAutoStartService _autoStartService;
     private readonly LayoutFix.Services.SettingsPersistenceCoordinator _persistenceCoordinator;
     private readonly CancellationTokenSource _lifetimeCancellation = new();
     private AppSettings _currentSettings;
@@ -66,6 +67,7 @@ public class SettingsForm : Form
         IProfileSyncService? profileSyncService = null)
     {
         _settingsService = settingsService;
+        _autoStartService = autoStartService;
         _locService = locService;
         _logger = logger;
         _modelDownloadService = modelDownloadService;
@@ -157,6 +159,13 @@ public class SettingsForm : Form
         };
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        var isDark = _currentSettings.AppTheme == "Dark" || (_currentSettings.AppTheme == "Auto" && IsSystemDarkTheme());
+        ThemeManager.ApplyWindows11Chrome(this, isDark, enableMica: true);
+    }
+
     private void SaveSettings(bool retryPendingOnly = false)
     {
         try
@@ -238,6 +247,8 @@ public class SettingsForm : Form
         this.BackColor = _bgColor;
         _pnlSidebar.BackColor = _sidebarColor;
         _pnlContent.BackColor = _bgColor;
+        if (IsHandleCreated)
+            ThemeManager.ApplyWindows11Chrome(this, isDark, enableMica: true);
 
         UpdateThemeRecursive(this);
 
@@ -273,7 +284,14 @@ public class SettingsForm : Form
             }
             else if (c is Button btn)
             {
-                if (btn.Parent == _pnlSidebar && btn != _activeTabButton)
+                if (btn is HotkeyBadgeButton badge)
+                {
+                    badge.IsDarkTheme = _bgColor == Color.FromArgb(28, 28, 30);
+                    badge.BackColor = _sidebarColor;
+                    badge.ForeColor = _textColor;
+                    badge.Invalidate();
+                }
+                else if (btn.Parent == _pnlSidebar && btn != _activeTabButton)
                 {
                     btn.ForeColor = _bgColor == Color.FromArgb(28, 28, 30) ? Color.DarkGray : Color.DimGray;
                 }
@@ -294,7 +312,7 @@ public class SettingsForm : Form
             }
             else if (c is TextBox tb && !tb.ReadOnly)
             {
-                tb.BackColor = _sidebarColor;
+                tb.BackColor = ReferenceEquals(tb, _txtSettingsSearch) ? _bgColor : _sidebarColor;
                 tb.ForeColor = _textColor;
                 tb.BorderStyle = BorderStyle.FixedSingle;
             }
@@ -331,8 +349,32 @@ public class SettingsForm : Form
         return true;
     }
 
+    private readonly List<(Button NavButton, Panel TabPanel)> _sidebarTabs = [];
+    private TextBox? _txtSettingsSearch;
+
     private void InitializeSidebar()
     {
+        _pnlSidebar.Padding = new Padding(0, 8, 0, 0);
+        var searchPanel = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 42,
+            Padding = new Padding(14, 4, 14, 8),
+            BackColor = Color.Transparent
+        };
+        _txtSettingsSearch = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            PlaceholderText = _locService.GetString("Settings_SearchPlaceholder", "Search settings..."),
+            BackColor = _bgColor,
+            ForeColor = _textColor,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = new Font("Segoe UI", 9.5F),
+            AccessibleName = "Settings.Search"
+        };
+        _txtSettingsSearch.TextChanged += (_, _) => ApplySettingsSearch(_txtSettingsSearch.Text);
+        searchPanel.Controls.Add(_txtSettingsSearch);
+
         _btnGeneral = AddSidebarButton("⚙️ " + _locService.GetString("Settings_General", "Settings"), _tabGeneral);
         AddSidebarButton("🌐 " + _locService.GetString("Settings_Languages", "Languages"), _tabLanguages);
         AddSidebarButton("⌨️ " + _locService.GetString("Settings_Hotkeys", "Hotkeys"), _tabHotkeys);
@@ -340,6 +382,53 @@ public class SettingsForm : Form
         AddSidebarButton("📖 " + _locService.GetString("Settings_Dict", "Dictionary"), _tabDict);
         AddSidebarButton("🌍 " + _locService.GetString("Settings_Translate", "Auto-Translate"), _tabTranslate);
         AddSidebarButton("ℹ️ " + _locService.GetString("Settings_About", "About"), _tabAbout);
+
+        _pnlSidebar.Controls.Add(searchPanel);
+        searchPanel.SendToBack();
+    }
+
+    private void ApplySettingsSearch(string? query)
+    {
+        var term = query?.Trim() ?? string.Empty;
+        var hasQuery = term.Length > 0;
+        Panel? firstMatchedTab = null;
+
+        foreach (var (navButton, tabPanel) in _sidebarTabs)
+        {
+            var tabMatched = !hasQuery || TabContainsText(tabPanel, term);
+            if (hasQuery && tabMatched && firstMatchedTab == null)
+                firstMatchedTab = tabPanel;
+
+            if (navButton != _activeTabButton)
+            {
+                navButton.ForeColor = hasQuery && tabMatched
+                    ? _accentColor
+                    : (_bgColor == Color.FromArgb(28, 28, 30) ? Color.DarkGray : Color.DimGray);
+            }
+        }
+
+        if (hasQuery && firstMatchedTab != null && !firstMatchedTab.Visible)
+        {
+            var targetButton = _sidebarTabs.FirstOrDefault(t => ReferenceEquals(t.TabPanel, firstMatchedTab)).NavButton;
+            targetButton?.PerformClick();
+        }
+    }
+
+    private static bool TabContainsText(Control root, string term)
+    {
+        foreach (Control child in root.Controls)
+        {
+            if (child is Label or Button or GroupBox or CheckBox &&
+                !string.IsNullOrWhiteSpace(child.Text) &&
+                child.Text.Contains(term, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (child.HasChildren && TabContainsText(child, term))
+                return true;
+        }
+        return false;
     }
 
     private Button AddSidebarButton(string text, Panel targetPanel)
@@ -388,6 +477,7 @@ public class SettingsForm : Form
         };
 
         _pnlSidebar.Controls.Add(btn);
+        _sidebarTabs.Add((btn, targetPanel));
         btn.BringToFront();
         return btn;
     }
@@ -442,6 +532,16 @@ public class SettingsForm : Form
             _currentSettings.SmartCapsLockEnabled,
             v => { _currentSettings.SmartCapsLockEnabled = v; SaveSettings(); },
             "General.SmartCapsLock"));
+        AddStackRow(stack, CreateToggleSetting(
+            _locService.GetString("Settings_CaretIndicator", "Show floating language pill near cursor"),
+            _currentSettings.CaretIndicatorEnabled,
+            v => { _currentSettings.CaretIndicatorEnabled = v; SaveSettings(); },
+            "General.CaretIndicator"));
+        AddStackRow(stack, CreateToggleSetting(
+            _locService.GetString("Settings_UndoHud", "Show quick Undo mini-bar after auto-correction"),
+            _currentSettings.AutoCorrectionUndoHudEnabled,
+            v => { _currentSettings.AutoCorrectionUndoHudEnabled = v; SaveSettings(); },
+            "General.UndoHud"));
         AddStackRow(stack, CreateToggleSetting(
             _locService.GetString("Settings_AutoStart", "Start with Windows"),
             _currentSettings.AutoStart,
@@ -547,6 +647,31 @@ public class SettingsForm : Form
             _locService.GetString("Settings_InterfaceLanguage", "Interface language"),
             cmbLang,
             "General.InterfaceLanguageRow"));
+
+        var btnOnboarding = new Button
+        {
+            Text = _locService.GetString("Settings_OpenOnboarding", "Run setup wizard..."),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(150, 32),
+            Height = 32,
+            Padding = new Padding(12, 0, 12, 0),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = _sidebarColor,
+            ForeColor = _textColor,
+            Cursor = Cursors.Hand,
+            AccessibleName = "General.OpenOnboarding"
+        };
+        btnOnboarding.FlatAppearance.BorderSize = 0;
+        btnOnboarding.Click += (_, _) =>
+        {
+            using var wizard = new OnboardingForm(_settingsService, _autoStartService, _locService);
+            wizard.ShowDialog(this);
+        };
+        AddStackRow(stack, CreateControlSettingRow(
+            _locService.GetString("Settings_OnboardingLabel", "Interactive setup guide"),
+            btnOnboarding,
+            "General.OnboardingRow"));
 
         _tabGeneral.Controls.Add(viewport);
     }
@@ -1102,7 +1227,7 @@ public class SettingsForm : Form
             _currentSettings.HotkeyConfigs.Add(config);
         }
 
-        var btn = new Button
+        var btn = new HotkeyBadgeButton
         {
             Text = config.Hotkey,
             Dock = DockStyle.Fill,
@@ -1111,6 +1236,7 @@ public class SettingsForm : Form
             FlatStyle = FlatStyle.Flat,
             BackColor = _sidebarColor,
             ForeColor = _textColor,
+            IsDarkTheme = _bgColor == Color.FromArgb(28, 28, 30),
             TextAlign = ContentAlignment.MiddleLeft,
             Cursor = Cursors.Hand,
             Margin = new Padding(2)

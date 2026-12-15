@@ -362,6 +362,12 @@ public class SettingsService : ISettingsService
                 config.Hotkey = "Ctrl+Alt+Space";
             }
         }
+
+        if (settings.Version < 16)
+        {
+            // Existing upgraded profiles already completed initial setup.
+            settings.OnboardingCompleted = true;
+        }
         return settings;
     }
 }

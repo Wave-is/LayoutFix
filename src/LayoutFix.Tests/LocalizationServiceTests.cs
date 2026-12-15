@@ -74,6 +74,18 @@ public class LocalizationServiceTests
         Assert.NotEqual("missing", service.GetString("Tray_AppModeAll", "missing"));
         Assert.NotEqual("missing", service.GetString("Tray_AppModeManual", "missing"));
         Assert.NotEqual("missing", service.GetString("Tray_AppModeDisabled", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_CaretIndicator", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_UndoHud", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_SearchPlaceholder", "missing"));
+        Assert.NotEqual("missing", service.GetString("Settings_OpenOnboarding", "missing"));
+        Assert.NotEqual("missing", service.GetString("Hud_Undo", "missing"));
+        Assert.NotEqual("missing", service.GetString("Hud_AddException", "missing"));
+        Assert.NotEqual("missing", service.GetString("Flyout_Pause15", "missing"));
+        Assert.NotEqual("missing", service.GetString("Flyout_Pause60", "missing"));
+        Assert.NotEqual("missing", service.GetString("Flyout_Resume", "missing"));
+        Assert.NotEqual("missing", service.GetString("Tray_TooltipPaused", "missing"));
+        Assert.NotEqual("missing", service.GetString("Onboarding_Title", "missing"));
+        Assert.NotEqual("missing", service.GetString("Onboarding_TryConvert", "missing"));
     }
 
     [Fact]

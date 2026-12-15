@@ -13,6 +13,45 @@ public static class ThemeManager
 
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_ROUND = 2;
+    private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    private const int DWMSBT_MAINWINDOW = 2;
+
+    public static void ApplyWindows11Chrome(Form form, bool isDark, bool enableMica = false)
+    {
+        if (form == null || form.IsDisposed || !form.IsHandleCreated)
+            return;
+
+        try
+        {
+            if (Environment.OSVersion.Version.Major < 10)
+                return;
+
+            var build = Environment.OSVersion.Version.Build;
+            int dark = isDark ? 1 : 0;
+            int darkAttr = build < 18985
+                ? DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1
+                : DWMWA_USE_IMMERSIVE_DARK_MODE;
+            _ = DwmSetWindowAttribute(form.Handle, darkAttr, ref dark, sizeof(int));
+
+            if (build >= 22000)
+            {
+                int round = DWMWCP_ROUND;
+                _ = DwmSetWindowAttribute(form.Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+            }
+
+            if (enableMica && build >= 22621)
+            {
+                int backdrop = DWMSBT_MAINWINDOW;
+                _ = DwmSetWindowAttribute(form.Handle, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+            }
+        }
+        catch
+        {
+            // Ignore unsupported DWM attributes cleanly on older OS builds or headless hosts.
+        }
+    }
 
     public static bool IsDarkTheme(string appTheme = "Auto")
     {

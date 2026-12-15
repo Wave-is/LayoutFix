@@ -48,6 +48,9 @@ public sealed class AutoConversionService : IDisposable
     private readonly IActiveWindowProvider _activeWindowProvider;
     private readonly ITextTargetGuard? _targetGuard;
     private readonly IAutoCorrectionMemory? _correctionMemory;
+    private readonly SessionStatsService? _sessionStats;
+    private readonly IPopupService? _popupService;
+    private readonly Action? _requestUndo;
     private readonly Channel<InputObservation> _inputQueue;
     private readonly Task _inputProcessor;
     private readonly List<string> _typedUnits = [];
@@ -75,7 +78,10 @@ public sealed class AutoConversionService : IDisposable
         ISoundService soundService,
         IActiveWindowProvider activeWindowProvider,
         ITextTargetGuard? targetGuard = null,
-        IAutoCorrectionMemory? correctionMemory = null)
+        IAutoCorrectionMemory? correctionMemory = null,
+        SessionStatsService? sessionStats = null,
+        IPopupService? popupService = null,
+        Action? requestUndo = null)
     {
         _keyboardHook = keyboardHook;
         _mouseHook = mouseHook;
@@ -89,6 +95,9 @@ public sealed class AutoConversionService : IDisposable
         _activeWindowProvider = activeWindowProvider;
         _targetGuard = targetGuard;
         _correctionMemory = correctionMemory;
+        _sessionStats = sessionStats;
+        _popupService = popupService;
+        _requestUndo = requestUndo;
 
         _inputQueue = Channel.CreateBounded<InputObservation>(new BoundedChannelOptions(512)
         {
@@ -114,7 +123,7 @@ public sealed class AutoConversionService : IDisposable
     {
         if (_disposed) return;
         var generation = Interlocked.Increment(ref _inputGeneration);
-        if (e.Handled || !_settingsService.Current.AutoConversionEnabled)
+        if (e.Handled || IsPausedOrDisabled())
         {
             _inputQueue.Writer.TryWrite(InputObservation.Reset(generation));
             return;
@@ -144,7 +153,7 @@ public sealed class AutoConversionService : IDisposable
                         InvalidateWord("input-generation-gap");
                     _lastProcessedGeneration = observation.Generation;
 
-                    if (observation.ShouldReset || !_settingsService.Current.AutoConversionEnabled)
+                    if (observation.ShouldReset || IsPausedOrDisabled())
                     {
                         ResetWord();
                         ResetContext();
@@ -636,11 +645,37 @@ public sealed class AutoConversionService : IDisposable
 
             if (targetLayoutCode != null || turnOffCapsLock)
             {
+                _sessionStats?.RecordAutoCorrection();
+                if (turnOffCapsLock)
+                    _sessionStats?.RecordCapsLockFix();
+
                 _correctionMemory?.Record(
                     word,
                     replacement,
                     trigger.TextFallback,
                     window);
+
+                if (_settingsService.Current.AutoCorrectionUndoHudEnabled && _popupService != null)
+                {
+                    var originalCaptured = word;
+                    _popupService.ShowAutoCorrectionHud(
+                        originalCaptured,
+                        replacement,
+                        () => _requestUndo?.Invoke(),
+                        () =>
+                        {
+                            var exceptionWord = originalCaptured.Trim().ToLowerInvariant();
+                            if (!string.IsNullOrEmpty(exceptionWord) &&
+                                !_settingsService.Current.UserExceptions.Contains(
+                                    exceptionWord,
+                                    StringComparer.OrdinalIgnoreCase))
+                            {
+                                _settingsService.Current.UserExceptions.Add(exceptionWord);
+                                _settingsService.Save(_settingsService.Current);
+                            }
+                            _requestUndo?.Invoke();
+                        });
+                }
             }
 
             if (_settingsService.Current.SoundEnabled)
@@ -1160,6 +1195,10 @@ public sealed class AutoConversionService : IDisposable
 
     private Task SendTriggerAsync(Trigger trigger) =>
         _inputInjector.SendTextAsync(trigger.TextFallback);
+
+    private bool IsPausedOrDisabled() =>
+        !_settingsService.Current.AutoConversionEnabled ||
+        _sessionStats?.IsAutoCorrectionPaused == true;
 
     private void ResetWord()
     {

@@ -7,6 +7,7 @@ using LayoutFix.Core.Services;
 using LayoutFix.Infrastructure.Native;
 using LayoutFix.Infrastructure.Services;
 using LayoutFix.Services;
+using LayoutFix.UI.Controls;
 
 namespace LayoutFix.UI;
 
@@ -23,13 +24,21 @@ public class TrayManager : IDisposable
     private readonly IActiveWindowProvider? _activeWindowProvider;
     private readonly PerAppLayoutService? _perAppLayoutService;
     private readonly IProfileSyncService? _profileSyncService;
+    private readonly SessionStatsService? _sessionStats;
     private readonly SynchronizationContext _uiContext;
     private readonly System.Windows.Forms.Timer _layoutTimer;
+    private CaretIndicatorForm? _caretIndicator;
+    private TrayFlyoutForm? _flyout;
     private string _lastLayout = string.Empty;
     private string _lastExternalProcessName = string.Empty;
+    private bool _hasObservedInitialLayout;
     private bool _lastUseFlagIcons = true;
     private bool _lastEnabled = true;
+    private bool _lastPaused;
     private ToolStripMenuItem? _autoCorrectionMenuItem;
+    private ToolStripMenuItem? _pause15MenuItem;
+    private ToolStripMenuItem? _pause60MenuItem;
+    private ToolStripMenuItem? _resumeMenuItem;
     private ToolStripMenuItem? _activeAppMenuItem;
     private ToolStripMenuItem? _appModeAllMenuItem;
     private ToolStripMenuItem? _appModeManualMenuItem;
@@ -49,7 +58,8 @@ public class TrayManager : IDisposable
         ILocalizationService locService,
         IActiveWindowProvider? activeWindowProvider = null,
         PerAppLayoutService? perAppLayoutService = null,
-        IProfileSyncService? profileSyncService = null)
+        IProfileSyncService? profileSyncService = null,
+        SessionStatsService? sessionStats = null)
     {
         _settingsService = settingsService;
         _lastUseFlagIcons = _settingsService.Current.UseFlagIcons;
@@ -63,6 +73,7 @@ public class TrayManager : IDisposable
         _activeWindowProvider = activeWindowProvider;
         _perAppLayoutService = perAppLayoutService;
         _profileSyncService = profileSyncService;
+        _sessionStats = sessionStats;
         _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
 
         RunStartupFolderSync();
@@ -75,6 +86,7 @@ public class TrayManager : IDisposable
         };
 
         _notifyIcon.MouseClick += NotifyIcon_MouseClick;
+        _notifyIcon.DoubleClick += (_, _) => ShowSettings();
 
         _layoutTimer = new System.Windows.Forms.Timer { Interval = 300 };
         _layoutTimer.Tick += LayoutTimer_Tick;
@@ -91,8 +103,35 @@ public class TrayManager : IDisposable
     {
         if (e.Button == MouseButtons.Left)
         {
-            ShowSettings();
+            ToggleFlyout();
         }
+    }
+
+    private void ToggleFlyout()
+    {
+        if (_disposed)
+            return;
+
+        if (_flyout is { IsDisposed: false, Visible: true })
+        {
+            _flyout.Hide();
+            return;
+        }
+
+        if (_flyout == null || _flyout.IsDisposed)
+        {
+            _flyout = new TrayFlyoutForm(
+                _settingsService,
+                _locService,
+                _sessionStats,
+                _hookRecoveryCoordinator,
+                _updateService,
+                OpenTranslator,
+                ShowSettings,
+                UpdateTrayIcon);
+        }
+
+        _flyout.ShowNearAnchor(Cursor.Position, _lastLayout, _lastExternalProcessName);
     }
 
     private void ShowSettings()
@@ -128,19 +167,29 @@ public class TrayManager : IDisposable
 
         bool currentUseFlags = _settingsService.Current.UseFlagIcons;
         bool currentEnabled = _settingsService.Current.AutoConversionEnabled;
+        bool currentPaused = _sessionStats?.IsAutoCorrectionPaused == true;
+        var layoutChanged = currentLayout != _lastLayout;
 
-        if (currentLayout != _lastLayout || currentUseFlags != _lastUseFlagIcons || currentEnabled != _lastEnabled)
+        if (layoutChanged || currentUseFlags != _lastUseFlagIcons || currentEnabled != _lastEnabled || currentPaused != _lastPaused)
         {
             _lastLayout = currentLayout;
             _lastUseFlagIcons = currentUseFlags;
             _lastEnabled = currentEnabled;
+            _lastPaused = currentPaused;
             if (_autoCorrectionMenuItem != null)
             {
                 _updatingMenuState = true;
-                _autoCorrectionMenuItem.Checked = currentEnabled;
+                _autoCorrectionMenuItem.Checked = currentEnabled && !currentPaused;
                 _updatingMenuState = false;
             }
             UpdateTrayIcon();
+
+            if (layoutChanged && _hasObservedInitialLayout && _settingsService.Current.CaretIndicatorEnabled)
+            {
+                _caretIndicator ??= new CaretIndicatorForm();
+                _caretIndicator.ShowLanguage(currentLayout, _settingsService.Current.AppTheme);
+            }
+            _hasObservedInitialLayout = true;
         }
     }
 
@@ -160,7 +209,8 @@ public class TrayManager : IDisposable
     {
         int size = SystemInformation.SmallIconSize.Width;
         if (size < 16) size = 16;
-        bool isEnabled = _settingsService.Current.AutoConversionEnabled;
+        bool isEnabled = _settingsService.Current.AutoConversionEnabled &&
+            _sessionStats?.IsAutoCorrectionPaused != true;
         var hooksOperational = _hookRecoveryCoordinator.IsOperational;
         using var bitmap = RenderTrayIconBitmap(
             _lastLayout,
@@ -183,11 +233,14 @@ public class TrayManager : IDisposable
 
         var oldIcon = _notifyIcon.Icon;
         _notifyIcon.Icon = newIcon;
+        var isPaused = _sessionStats?.IsAutoCorrectionPaused == true;
         var tooltip = !hooksOperational
             ? _locService.GetString("Tray_TooltipReconnecting", "LayoutFix — reconnecting input hooks")
-            : isEnabled
-                ? _locService.GetString("Tray_TooltipAutoOn", "LayoutFix — automatic correction on")
-                : _locService.GetString("Tray_TooltipManual", "LayoutFix — manual correction active");
+            : isPaused
+                ? _locService.GetString("Tray_TooltipPaused", "LayoutFix — automatic correction paused")
+                : isEnabled
+                    ? _locService.GetString("Tray_TooltipAutoOn", "LayoutFix — automatic correction on")
+                    : _locService.GetString("Tray_TooltipManual", "LayoutFix — manual correction active");
         // NotifyIcon.Text has a hard 63-character limit and throws if exceeded.
         _notifyIcon.Text = tooltip.Length > 63 ? tooltip.Substring(0, 63) : tooltip;
         oldIcon?.Dispose();
@@ -401,11 +454,29 @@ public class TrayManager : IDisposable
         {
             if (_updatingMenuState) return;
             _settingsService.Current.AutoConversionEnabled = _autoCorrectionMenuItem.Checked;
+            if (_autoCorrectionMenuItem.Checked)
+                _sessionStats?.Resume();
             _settingsService.Save(_settingsService.Current);
             _lastEnabled = _autoCorrectionMenuItem.Checked;
             UpdateTrayIcon();
         };
         menu.Items.Add(_autoCorrectionMenuItem);
+
+        _pause15MenuItem = new ToolStripMenuItem(
+            _locService.GetString("Tray_Pause15", "Pause auto-correction for 15 min"),
+            null,
+            (_, _) => { _sessionStats?.PauseFor(TimeSpan.FromMinutes(15)); UpdateTrayIcon(); });
+        _pause60MenuItem = new ToolStripMenuItem(
+            _locService.GetString("Tray_Pause60", "Pause auto-correction for 1 hour"),
+            null,
+            (_, _) => { _sessionStats?.PauseFor(TimeSpan.FromHours(1)); UpdateTrayIcon(); });
+        _resumeMenuItem = new ToolStripMenuItem(
+            _locService.GetString("Tray_ResumeAutoCorrection", "Resume auto-correction"),
+            null,
+            (_, _) => { _sessionStats?.Resume(); UpdateTrayIcon(); });
+        menu.Items.Add(_pause15MenuItem);
+        menu.Items.Add(_pause60MenuItem);
+        menu.Items.Add(_resumeMenuItem);
 
         _appModeAllMenuItem = new ToolStripMenuItem(
             _locService.GetString("Tray_AppModeAll", "All actions allowed"),
@@ -459,6 +530,15 @@ public class TrayManager : IDisposable
 
     private void RefreshActiveAppMenu()
     {
+        if (_pause15MenuItem != null && _pause60MenuItem != null && _resumeMenuItem != null)
+        {
+            var autoOn = _settingsService.Current.AutoConversionEnabled;
+            var paused = _sessionStats?.IsAutoCorrectionPaused == true;
+            _pause15MenuItem.Visible = autoOn && !paused;
+            _pause60MenuItem.Visible = autoOn && !paused;
+            _resumeMenuItem.Visible = paused;
+        }
+
         if (_activeAppMenuItem == null ||
             _appModeAllMenuItem == null ||
             _appModeManualMenuItem == null ||
@@ -513,6 +593,8 @@ public class TrayManager : IDisposable
         _updateService.StateChanged -= UpdateService_StateChanged;
         _layoutTimer.Stop();
         _layoutTimer.Dispose();
+        _caretIndicator?.Dispose();
+        _flyout?.Dispose();
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
     }

@@ -67,6 +67,7 @@ public class HotkeyCoordinator : IHotkeyCoordinator
     private readonly IAutoCorrectionMemory? _correctionMemory;
     private readonly IPopupService? _popupService;
     private readonly IDictionaryAnalyzer? _dictionaryAnalyzer;
+    private readonly SessionStatsService? _sessionStats;
 
     public HotkeyCoordinator(
         IKeyboardHook keyboardHook,
@@ -85,7 +86,8 @@ public class HotkeyCoordinator : IHotkeyCoordinator
         IAutoCorrectionMemory? correctionMemory = null,
         IPopupService? popupService = null,
         IDictionaryAnalyzer? dictionaryAnalyzer = null,
-        TimeSpan? actionTimeout = null)
+        TimeSpan? actionTimeout = null,
+        SessionStatsService? sessionStats = null)
     {
         _keyboardHook = keyboardHook;
         _textTransactionService = textTransactionService;
@@ -103,6 +105,7 @@ public class HotkeyCoordinator : IHotkeyCoordinator
         _correctionMemory = correctionMemory;
         _popupService = popupService;
         _dictionaryAnalyzer = dictionaryAnalyzer;
+        _sessionStats = sessionStats;
         _actionTimeout = actionTimeout ?? DefaultActionTimeout;
         if (_actionTimeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(actionTimeout));
@@ -610,7 +613,11 @@ public class HotkeyCoordinator : IHotkeyCoordinator
                         _settingsService.Save(_settingsService.Current);
                         cancellationToken.ThrowIfCancellationRequested();
                     }
-                    _logger.LogInfo("Automatic correction was undone and learned as a user exception.");
+                    _logger.LogInfo("Automatic conversion was undone and learned as a user exception.");
+                }
+                else if (replacementSucceeded && !isAutoCorrectionUndo)
+                {
+                    _sessionStats?.RecordManualCorrection();
                 }
             }
 

@@ -98,6 +98,7 @@ public static class AppHost
         services.AddSingleton<ITextTransactionService, TextTransactionService>();
         services.AddSingleton<ITranslationCoordinator, TranslationCoordinator>();
         services.AddSingleton<IAutoCorrectionMemory, AutoCorrectionMemory>();
+        services.AddSingleton<SessionStatsService>();
         services.AddSingleton<TransliterationService>();
         services.AddSingleton<IHotkeyCoordinator, HotkeyCoordinator>();
         services.AddSingleton<DictionaryAnalyzer>();
@@ -119,7 +120,24 @@ public static class AppHost
         }
         services.AddSingleton<HookRecoveryCoordinator>();
         services.AddSingleton<LayoutFix.Services.WindowsSessionRecoveryMonitor>();
-        services.AddSingleton<AutoConversionService>();
+        services.AddSingleton<AutoConversionService>(provider =>
+            new AutoConversionService(
+                provider.GetRequiredService<IKeyboardHook>(),
+                provider.GetRequiredService<IMouseHook>(),
+                provider.GetRequiredService<ISettingsService>(),
+                provider.GetRequiredService<IDictionaryAnalyzer>(),
+                provider.GetRequiredService<IInputInjector>(),
+                provider.GetRequiredService<IKeyboardLayoutManager>(),
+                provider.GetRequiredService<ILayoutConverter>(),
+                provider.GetRequiredService<ILoggerService>(),
+                provider.GetRequiredService<ISoundService>(),
+                provider.GetRequiredService<IActiveWindowProvider>(),
+                provider.GetService<ITextTargetGuard>(),
+                provider.GetService<IAutoCorrectionMemory>(),
+                provider.GetService<SessionStatsService>(),
+                provider.GetService<IPopupService>(),
+                () => _ = provider.GetRequiredService<IHotkeyCoordinator>()
+                    .ExecuteActionAsync(LayoutFix.Core.Models.HotkeyAction.Undo)));
         
         // UI
         services.AddSingleton<TrayManager>();

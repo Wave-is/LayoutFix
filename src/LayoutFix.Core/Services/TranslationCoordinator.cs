@@ -19,6 +19,7 @@ public sealed class TranslationCoordinator : ITranslationCoordinator
     private readonly ISoundService _sound;
     private readonly ILoggerService _logger;
     private readonly IPopupService? _popupService;
+    private readonly SessionStatsService? _sessionStats;
     private long _nextRequestId;
     private bool _disposed;
 
@@ -29,7 +30,8 @@ public sealed class TranslationCoordinator : ITranslationCoordinator
         ISettingsService settings,
         ISoundService sound,
         ILoggerService logger,
-        IPopupService? popupService = null)
+        IPopupService? popupService = null,
+        SessionStatsService? sessionStats = null)
     {
         _onlineTranslation = onlineTranslation;
         _offlineTranslation = offlineTranslation;
@@ -38,6 +40,7 @@ public sealed class TranslationCoordinator : ITranslationCoordinator
         _sound = sound;
         _logger = logger;
         _popupService = popupService;
+        _sessionStats = sessionStats;
         _queue = Channel.CreateBounded<TranslationRequest>(new BoundedChannelOptions(QueueCapacity)
         {
             SingleReader = true,
@@ -153,6 +156,7 @@ public sealed class TranslationCoordinator : ITranslationCoordinator
                 cancellationToken.ThrowIfCancellationRequested();
                 if (replaced)
                 {
+                    _sessionStats?.RecordTranslation();
                     _logger.LogInfo(
                         $"SupportDiagnostic: TranslationRequestId={request.RequestId}; Phase=translation-insert; " +
                         "Outcome=accepted.");

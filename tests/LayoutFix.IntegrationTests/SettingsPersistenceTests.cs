@@ -266,6 +266,7 @@ public sealed class SettingsPersistenceTests : IDisposable
         var service = new SettingsService(Path.Combine(_temporaryDirectory, "fresh", "settings.json"));
 
         Assert.False(service.Current.AutoConversionEnabled);
+        Assert.False(service.Current.OnboardingCompleted);
         Assert.Empty(service.Current.BlacklistedProcesses);
         Assert.Contains("Code.exe", service.Current.AutoConversionBlacklistedProcesses);
         Assert.Contains("Antigravity.exe", service.Current.AutoConversionBlacklistedProcesses);
@@ -294,6 +295,24 @@ public sealed class SettingsPersistenceTests : IDisposable
         Assert.Contains("devenv.exe", service.Current.AutoConversionBlacklistedProcesses);
         Assert.Contains("Code.exe", service.Current.AutoConversionBlacklistedProcesses);
         Assert.Contains("idea64.exe", service.Current.AutoConversionBlacklistedProcesses);
+        Assert.Equal(AppSettings.CurrentVersion, service.Current.Version);
+    }
+
+    [Fact]
+    public void Version15Profile_MarksOnboardingCompletedOnUpgrade()
+    {
+        var settingsPath = Path.Combine(_temporaryDirectory, "v15", "settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+        var oldSettings = new AppSettings
+        {
+            Version = 15,
+            OnboardingCompleted = false
+        };
+        File.WriteAllText(settingsPath, System.Text.Json.JsonSerializer.Serialize(oldSettings));
+
+        var service = new SettingsService(settingsPath);
+
+        Assert.True(service.Current.OnboardingCompleted);
         Assert.Equal(AppSettings.CurrentVersion, service.Current.Version);
     }
 

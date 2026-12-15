@@ -9,6 +9,7 @@ public sealed class PopupService : IPopupService, IDisposable
     private readonly ISettingsService _settings;
     private readonly Control _dispatcher;
     private bool _disposed;
+    private UndoCorrectionHudForm? _activeUndoHud;
 
     private readonly ILocalizationService? _localization;
 
@@ -53,6 +54,38 @@ public sealed class PopupService : IPopupService, IDisposable
         });
     }
 
+    public void ShowAutoCorrectionHud(
+        string originalWord,
+        string correctedWord,
+        Action onUndo,
+        Action onAddException) => Dispatch(() =>
+    {
+        if (!_settings.Current.AutoCorrectionUndoHudEnabled)
+            return;
+
+        if (_activeUndoHud is { IsDisposed: false })
+        {
+            _activeUndoHud.Close();
+            _activeUndoHud.Dispose();
+        }
+
+        var isDark = LayoutFix.UI.ThemeManager.IsDarkTheme(_settings.Current.AppTheme);
+        var hud = new UndoCorrectionHudForm(
+            originalWord,
+            correctedWord,
+            onUndo,
+            onAddException,
+            _localization,
+            isDark);
+        _activeUndoHud = hud;
+        hud.FormClosed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeUndoHud, hud))
+                _activeUndoHud = null;
+        };
+        hud.ShowInactive();
+    });
+
     private void Dispatch(Action action)
     {
         if (_disposed || _dispatcher.IsDisposed) return;
@@ -73,6 +106,8 @@ public sealed class PopupService : IPopupService, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (_activeUndoHud is { IsDisposed: false })
+            _activeUndoHud.Dispose();
         _dispatcher.Dispose();
     }
 }
