@@ -743,6 +743,33 @@ public class TextTransactionServiceTests
         Assert.Equal(1, clipboard.RestoreCount);
     }
 
+    [Fact]
+    public async Task Capture_RetriesTransientEmptyUiaSelectionAfterWordSelectWithoutTouchingClipboard()
+    {
+        var clipboard = new FakeClipboardService("original clipboard");
+        var input = new FakeInputInjector(clipboard, "unused");
+        var guard = new SelectedTextTargetGuard("", "", "ghbdtn")
+        {
+            ReturnVerifiedSelection = true
+        };
+        var service = new TextTransactionService(
+            input,
+            clipboard,
+            new FakeActiveWindowProvider(),
+            new NullLogger(),
+            guard);
+
+        var selection = await service.CaptureAsync(allowPreviousWordFallback: true);
+
+        Assert.NotNull(selection);
+        Assert.Equal("ghbdtn", selection!.Text);
+        Assert.True(selection.WasSelectedByFallback);
+        Assert.Equal(1, input.SelectWordCount);
+        Assert.Equal(3, guard.SelectionReadCount);
+        Assert.Equal(0, clipboard.CaptureCount);
+        Assert.Equal(0, clipboard.RestoreCount);
+    }
+
     private sealed class FakeClipboardService(string? initialValue) : IClipboardService
     {
         private uint _sequence;

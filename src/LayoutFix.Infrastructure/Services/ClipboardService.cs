@@ -130,13 +130,14 @@ public sealed class ClipboardService : IClipboardService
 
     private IClipboardSnapshot CaptureOnStaThreadOnce()
     {
+        var sequenceBefore = Win32.GetClipboardSequenceNumber();
         var source = Clipboard.GetDataObject();
         if (source == null)
-            return CaptureNativeTextOrEmptyFallback();
+            return CaptureNativeTextOrEmptyFallback(sequenceBefore);
 
         var formats = source.GetFormats(autoConvert: false);
         if (formats.Length == 0)
-            return CaptureNativeTextOrEmptyFallback();
+            return CaptureNativeTextOrEmptyFallback(sequenceBefore);
 
         var unsupportedFormats = formats
             .Where(format => !IsSafeFormat(format) && !IsIgnorableFormat(format))
@@ -210,7 +211,8 @@ public sealed class ClipboardService : IClipboardService
                 copiedFormatCount == 0 ? null : copy,
                 ownedResources,
                 unicodeText,
-                canRestoreAsUnicodeText && unicodeText != null);
+                canRestoreAsUnicodeText && unicodeText != null,
+                Win32.GetClipboardSequenceNumber() == sequenceBefore ? sequenceBefore : 0);
         }
         catch
         {
@@ -259,8 +261,17 @@ public sealed class ClipboardService : IClipboardService
         string.Equals(format, DataFormats.OemText, StringComparison.Ordinal) ||
         string.Equals(format, DataFormats.StringFormat, StringComparison.Ordinal);
 
+    internal static bool ShouldSkipUnchangedRestore(uint capturedSequence, uint currentSequence) =>
+        capturedSequence != 0 && currentSequence == capturedSequence;
+
     private bool RestoreOnStaThread(WindowsClipboardSnapshot snapshot)
     {
+        if (ShouldSkipUnchangedRestore(snapshot.CapturedSequenceNumber, Win32.GetClipboardSequenceNumber()))
+        {
+            _logger.LogInfo("Clipboard restore skipped because clipboard sequence did not change.");
+            return true;
+        }
+
         if (snapshot.Data == null)
         {
             _logger.LogInfo("Clipboard restore path: empty.");
@@ -295,7 +306,7 @@ public sealed class ClipboardService : IClipboardService
                 catch (ExternalException exception) when (
                     exception.HResult == ClipboardBusyHResult &&
                     snapshot.UnicodeText != null &&
-                    WaitForRestoredText(snapshot.UnicodeText))
+                    WaitForRestoredText(snapshot.UnicodeText, 250))
                 {
                     // OLE can report CLIPBRD_E_CANT_OPEN after SetDataObject already
                     // transferred ownership. Exact native read-back is the authoritative
@@ -305,7 +316,7 @@ public sealed class ClipboardService : IClipboardService
                 }
             }
 
-            if (snapshot.UnicodeText != null && !WaitForRestoredText(snapshot.UnicodeText))
+            if (snapshot.UnicodeText != null && !WaitForRestoredText(snapshot.UnicodeText, 150))
             {
                 // SetDataObject already accepted ownership and the retained lease keeps
                 // every backing resource alive. Some clipboard monitors delay external
@@ -329,9 +340,9 @@ public sealed class ClipboardService : IClipboardService
         return true;
     }
 
-    private static bool WaitForRestoredText(string expectedText)
+    private static bool WaitForRestoredText(string expectedText, int timeoutMilliseconds = 150)
     {
-        var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(750);
+        var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(timeoutMilliseconds);
         while (DateTime.UtcNow < deadline)
         {
             try
@@ -347,7 +358,7 @@ public sealed class ClipboardService : IClipboardService
                 // every read failure extends the race.
             }
 
-            Thread.Sleep(25);
+            Thread.Sleep(15);
         }
 
         return false;
@@ -505,18 +516,26 @@ public sealed class ClipboardService : IClipboardService
         };
     }
 
-    private static WindowsClipboardSnapshot CaptureNativeTextOrEmptyFallback()
+    private static WindowsClipboardSnapshot CaptureNativeTextOrEmptyFallback(uint sequenceBefore)
     {
         var unicodeText = ReadUnicodeTextNative();
         if (unicodeText != null)
         {
             var data = new DataObject();
             data.SetText(unicodeText, TextDataFormat.UnicodeText);
-            return new WindowsClipboardSnapshot(data, [], unicodeText, canRestoreAsUnicodeText: true);
+            return new WindowsClipboardSnapshot(
+                data,
+                [],
+                unicodeText,
+                canRestoreAsUnicodeText: true,
+                Win32.GetClipboardSequenceNumber() == sequenceBefore ? sequenceBefore : 0);
         }
 
         if (IsClipboardEmptyOrContainsOnlyIgnorableNativeFormats())
-            return new WindowsClipboardSnapshot(null, []);
+            return new WindowsClipboardSnapshot(
+                null,
+                [],
+                capturedSequenceNumber: Win32.GetClipboardSequenceNumber() == sequenceBefore ? sequenceBefore : 0);
 
         throw new ExternalException(
             "The clipboard advertises data but its formats are temporarily unavailable.",
@@ -793,12 +812,14 @@ public sealed class ClipboardService : IClipboardService
         DataObject? data,
         List<IDisposable> ownedResources,
         string? unicodeText = null,
-        bool canRestoreAsUnicodeText = false) : IClipboardSnapshot
+        bool canRestoreAsUnicodeText = false,
+        uint capturedSequenceNumber = 0) : IClipboardSnapshot
     {
         private List<IDisposable> _ownedResources = ownedResources;
         public DataObject? Data { get; } = data;
         public string? UnicodeText { get; } = unicodeText;
         public bool CanRestoreAsUnicodeText { get; } = canRestoreAsUnicodeText;
+        public uint CapturedSequenceNumber { get; } = capturedSequenceNumber;
 
         public List<IDisposable> TransferOwnedResources()
         {

@@ -306,6 +306,22 @@ public sealed class TextTransactionService : ITextTransactionService
                         ? await _targetGuard.TryReadSelectedTextAsync(window, cancellationToken)
                         : TextSelectionReadResult.Unsupported;
                     selectedText = selectionRead.Text;
+                    // Chromium/Electron UIA can report an empty selection right after
+                    // Ctrl+Shift+Left before the renderer updates its selection range.
+                    // One bounded re-read avoids an unnecessary clipboard fallback.
+                    if (_targetGuard != null &&
+                        selectionRead.IsSupported &&
+                        string.IsNullOrEmpty(selectedText) &&
+                        !InputChanged(captureInputGeneration) &&
+                        _activeWindow.IsSameActiveWindow(window))
+                    {
+                        await Task.Delay(30, cancellationToken);
+                        if (!InputChanged(captureInputGeneration) && _activeWindow.IsSameActiveWindow(window))
+                        {
+                            selectionRead = await _targetGuard.TryReadSelectedTextAsync(window, cancellationToken);
+                            selectedText = selectionRead.Text;
+                        }
+                    }
                     // Some editors stop at an internal apostrophe or hyphen.
                     // Extend only a proven suffix; never accept a partial match.
                     for (int step = 0; step < 8 && wordAroundCaret != null &&

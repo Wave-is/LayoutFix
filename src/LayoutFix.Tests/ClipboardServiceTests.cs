@@ -252,6 +252,21 @@ public class ClipboardServiceTests
             service.InvokeAsync(() => 3, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(42u, 42u, true)]
+    [InlineData(42u, 43u, false)]
+    [InlineData(0u, 0u, false)]
+    [InlineData(0u, 42u, false)]
+    public void ShouldSkipUnchangedRestore_RequiresNonZeroMatchingSequence(
+        uint capturedSequence,
+        uint currentSequence,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            ClipboardService.ShouldSkipUnchangedRestore(capturedSequence, currentSequence));
+    }
+
     private sealed class NullLogger : ILoggerService
     {
         public void LogInfo(string message) { }
